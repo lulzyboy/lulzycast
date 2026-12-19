@@ -453,3 +453,8 @@ sudo rm -rf /opt/lulzycast /var/lib/lulzycast /usr/local/bin/lulzycastctl \
 sudo systemctl daemon-reload && sudo nginx -t && sudo systemctl reload nginx
 # /etc/lulzycast is left in place (your config)
 ```
+
+## Licence
+
+MIT: see `LICENSE`. The relay in `udpserver/` is by Rajko Stojadinovic, also MIT
+(`udpserver/LICENSE`). TSDuck, downloaded by the installer, is BSD-2-Clause.
