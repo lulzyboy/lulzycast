@@ -1,0 +1,14 @@
+[Unit]
+Description=Lulzycast on-demand multiplex supervisor
+After=network.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/muxd.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=lulzycast.target

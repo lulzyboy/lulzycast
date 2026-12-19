@@ -1,0 +1,15 @@
+[Unit]
+Description=Lulzycast output monitor and alerts
+After=network-online.target lulzycast-epg.service
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/monitor.py
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=lulzycast.target

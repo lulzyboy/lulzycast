@@ -1,0 +1,14 @@
+[Unit]
+Description=Lulzycast EPG & SI XML generator
+After=network.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/epg_generator.py --watch --interval 2
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=lulzycast.target

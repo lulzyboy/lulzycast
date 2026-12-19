@@ -1,0 +1,154 @@
+{
+  "epg_xml": "/var/lib/lulzycast/epg.xml",
+  "epg_url": "https://epg.example.com/epg.xml",
+  "epg_poll_seconds": 3600,
+  "runtime_dir": "/run/lulzycast-ts",
+  "network_id": 65281,
+  "original_network_id": 65281,
+  "ts_id": 1,
+  "network_name": "Example Broadcasting",
+  "service_provider": "Example Broadcasting Ltd",
+  "country_code": "GBR",
+  "parental_age": 0,
+  "nowplaying_fresh_seconds": 1800,
+  "nowplaying_poll_seconds": 10,
+  "nowplaying_duration_seconds": 240,
+  "srt": {
+    "enabled": true,
+    "latency_ms": 200,
+    "passphrase": "",
+    "per_channel_ports": true,
+    "shared_port": 9500,
+    "max_clients": 50
+  },
+  "http": {
+    "enabled": true,
+    "public_base_url": "https://tv.example.com",
+    "relay_port": 5555,
+    "audio_codec": "libtwolame",
+    "audio_bitrate": "256k",
+    "audio_samplerate": 48000,
+    "max_streams_per_ip": 4,
+    "deny_if": "$viewer_route != yes"
+  },
+  "teletext": {
+    "enabled": true,
+    "file": "/etc/lulzycast/teletext.t42",
+    "language": "eng",
+    "clock_timezone": "Europe/London",
+    "clock": true,
+    "recently_played": {
+      "enabled": true,
+      "offset": 10,
+      "channels": [
+        "music",
+        "rock",
+        "chill"
+      ]
+    },
+    "subtitles": {
+      "enabled": true,
+      "page": 888
+    }
+  },
+  "weather": {
+    "enabled": true,
+    "map_page": 400,
+    "list_page": 401,
+    "poll_seconds": 1800
+  },
+  "quiz": {
+    "enabled": true,
+    "page": 700,
+    "questions": 10,
+    "title": "Pop Quiz",
+    "file": "/etc/lulzycast/quiz.json"
+  },
+  "filler_timeout_ms": 3000,
+  "channels": {
+    "music": {
+      "source": "srt://127.0.0.1:8890?streamid=read:music&mode=caller",
+      "service_id": 101,
+      "service_name": "Example Music",
+      "pmt_pid": 1019,
+      "video_pid": 1010,
+      "audio_pid": 1011,
+      "muxrate": 12000000,
+      "udp_mcast": "239.27.5.101:5000",
+      "http_mcast": "239.27.6.101:5000",
+      "srt_port": 9101,
+      "control_port": 16010,
+      "xmltv_id": "music",
+      "nowplaying_file": "/var/lib/lulzycast/nowplaying/music.txt",
+      "nowplaying_url": "https://nowplaying.example.com/music/nowplaying.txt",
+      "teletext_guide_page": 101
+    },
+    "rock": {
+      "source": "srt://127.0.0.1:8890?streamid=read:rock&mode=caller",
+      "service_id": 102,
+      "service_name": "Example Rock",
+      "pmt_pid": 1029,
+      "video_pid": 1020,
+      "audio_pid": 1021,
+      "muxrate": 12000000,
+      "udp_mcast": "239.27.5.102:5000",
+      "http_mcast": "239.27.6.102:5000",
+      "srt_port": 9102,
+      "control_port": 16020,
+      "xmltv_id": "rock",
+      "nowplaying_file": "/var/lib/lulzycast/nowplaying/rock.txt",
+      "nowplaying_url": "https://nowplaying.example.com/rock/nowplaying.txt",
+      "teletext_guide_page": 102
+    },
+    "chill": {
+      "source": "srt://127.0.0.1:8890?streamid=read:chill&mode=caller",
+      "service_id": 103,
+      "service_name": "Example Chill",
+      "pmt_pid": 1039,
+      "video_pid": 1030,
+      "audio_pid": 1031,
+      "muxrate": 12000000,
+      "udp_mcast": "239.27.5.103:5000",
+      "http_mcast": "239.27.6.103:5000",
+      "srt_port": 9103,
+      "control_port": 16030,
+      "xmltv_id": "chill",
+      "nowplaying_file": "/var/lib/lulzycast/nowplaying/chill.txt",
+      "nowplaying_url": "https://nowplaying.example.com/chill/nowplaying.txt",
+      "teletext_guide_page": 103
+    },
+    "music_sd": {
+      "source": "srt://127.0.0.1:8890?streamid=read:music_sd&mode=caller",
+      "service_id": 201,
+      "service_name": "Example Music SD",
+      "ts_id": 2,
+      "pmt_pid": 2019,
+      "video_pid": 2010,
+      "audio_pid": 2011,
+      "muxrate": 4000000,
+      "udp_mcast": "239.27.5.201:5000",
+      "http_mcast": "239.27.6.201:5000",
+      "srt_port": 9201,
+      "control_port": 17010,
+      "xmltv_id": "music",
+      "nowplaying_file": "/var/lib/lulzycast/nowplaying/music.txt"
+    }
+  },
+  "multiplexes": {
+    "example_hd": {
+      "name": "Example HD",
+      "enabled": true,
+      "channels": [
+        "music",
+        "rock",
+        "chill"
+      ],
+      "variant": "mp2",
+      "ts_id": 1,
+      "mcast": "239.27.9.1:5000",
+      "control_port": 15900,
+      "on_demand": true,
+      "idle_stop_seconds": 60
+    }
+  }
+}

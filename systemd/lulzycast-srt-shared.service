@@ -1,0 +1,15 @@
+[Unit]
+Description=Lulzycast shared SRT port (many callers, channel chosen by streamid)
+After=network-online.target lulzycast.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/srt_server.py
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=lulzycast.target

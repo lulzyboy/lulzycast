@@ -1,0 +1,15 @@
+[Unit]
+Description=Lulzycast settings web page
+After=network-online.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/webui.py
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=lulzycast.target

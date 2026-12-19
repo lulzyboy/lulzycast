@@ -1,0 +1,8 @@
+[Unit]
+Description=Lulzycast (MPEG-TS playout, SRT, HTTP-TS)
+# Channel instances are attached by `lulzycastctl apply` (systemctl enable
+# lulzycast-ts@<ch> / lulzycast-srt@<ch> -> lulzycast.target.wants/).
+Wants=lulzycast-epg.service lulzycast-fetch.service
+
+[Install]
+WantedBy=multi-user.target

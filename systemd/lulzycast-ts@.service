@@ -1,0 +1,19 @@
+[Unit]
+Description=Lulzycast MPEG-TS playout (%i)
+After=network-online.target mediamtx.service lulzycast-epg.service
+Wants=lulzycast-epg.service
+PartOf=lulzycast.target
+# 24/7 playout: never give up restarting (e.g. during an upstream RTSP outage).
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/python3 /opt/lulzycast/bin/epg_generator.py
+ExecStart=/opt/lulzycast/bin/run_channel.sh %i
+Restart=always
+RestartSec=2
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=lulzycast.target

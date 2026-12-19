@@ -1,0 +1,15 @@
+[Unit]
+Description=Lulzycast HTTP-TS relay (UdpServer, multicast -> HTTP for nginx /ts/)
+After=network.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/lulzycast/bin/run_udphttp.sh
+Restart=always
+RestartSec=1
+LimitNOFILE=65536
+
+[Install]
+WantedBy=lulzycast.target

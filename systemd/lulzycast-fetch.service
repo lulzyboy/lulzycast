@@ -1,0 +1,15 @@
+[Unit]
+Description=Lulzycast now-playing & XMLTV fetcher
+After=network-online.target
+Wants=network-online.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/fetcher.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=lulzycast.target

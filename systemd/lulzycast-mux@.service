@@ -1,0 +1,17 @@
+[Unit]
+Description=Lulzycast multiplex %i (all its channels in one TS)
+After=lulzycast.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/python3 /opt/lulzycast/bin/epg_generator.py
+ExecStart=/opt/lulzycast/bin/run_mux.sh %i
+Restart=always
+RestartSec=2
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=lulzycast.target

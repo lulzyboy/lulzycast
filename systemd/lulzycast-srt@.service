@@ -1,0 +1,21 @@
+[Unit]
+Description=Lulzycast SRT output (%i)
+After=lulzycast-ts@%i.service
+Wants=lulzycast-ts@%i.service
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/lulzycast/bin/run_srt.sh %i
+Restart=always
+RestartSec=2
+KillMode=control-group
+# tsp's SRT listener ignores SIGTERM/SIGINT while waiting for an operator to
+# connect; it holds no state worth flushing, so stop it with SIGKILL directly.
+KillSignal=SIGKILL
+SuccessExitStatus=SIGKILL
+TimeoutStopSec=5
+
+[Install]
+WantedBy=lulzycast.target
