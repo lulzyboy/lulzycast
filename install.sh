@@ -85,8 +85,8 @@ B="$PREFIX/bin"; U=/etc/systemd/system
 fp() { (cat "$@" 2>/dev/null || true) | sha256sum; }
 fingerprints() {
   echo "playout=$(fp "$B/run_channel.sh" "$B/run_srt.sh" "$B/teletext.py" "$U/lulzycast-ts@.service" "$U/lulzycast-srt@.service")"
-  echo "epg=$(fp "$B/epg_generator.py" "$B/lulzycast_weather.py" "$U/lulzycast-epg.service")"
-  echo "fetch=$(fp "$B/fetcher.py" "$B/lulzycast_weather.py" "$U/lulzycast-fetch.service")"
+  echo "epg=$(fp "$B/epg_generator.py" "$U/lulzycast-epg.service")"
+  echo "fetch=$(fp "$B/fetcher.py" "$U/lulzycast-fetch.service")"
   echo "relay=$(fp "$B/UdpServer" "$B/run_udphttp.sh" "$U/lulzycast-udphttp.service")"
   echo "srtshared=$(fp "$B/srt_server.py" "$U/lulzycast-srt-shared.service")"
   echo "mux=$(fp "$B/run_mux.sh" "$U/lulzycast-mux@.service")"
@@ -99,17 +99,15 @@ while IFS='=' read -r k v; do before[$k]="$v"; done < <(fingerprints)
 install -d -m 755 "$PREFIX/bin" "$ETC" /var/lib/lulzycast /etc/nginx/snippets
 install -m 755 "$SRC"/bin/run_channel.sh "$SRC"/bin/run_srt.sh "$SRC"/bin/run_udphttp.sh "$SRC"/bin/run_mux.sh \
                "$SRC"/bin/epg_generator.py "$SRC"/bin/fetcher.py "$SRC"/bin/teletext.py "$SRC"/bin/srt_server.py \
-               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py "$SRC"/bin/lulzycast_weather.py "$SRC"/bin/make_home_page.py \
+               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py \
                "$SRC"/bin/lulzycastctl "$PREFIX/bin/"
 install -d -m 755 "$PREFIX/bin/web"
 install -m 644 "$SRC"/bin/web/index.html "$SRC"/bin/web/app.js "$SRC"/bin/web/app.css "$PREFIX/bin/web/"
-install -m 644 "$SRC/README.md" "$SRC/VERSION" "$PREFIX/"
+install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/VERSION" "$PREFIX/"
 [[ -f "$SRC/TUTORIAL.md" ]] && install -m 644 "$SRC/TUTORIAL.md" "$PREFIX/"
 install -m 644 "$SRC/config/channels.json.example" "$ETC/channels.json.example"
 # Teletext page(s): installed once, then yours to edit (re-read live, no restart needed)
 [[ -f "$ETC/teletext.t42" ]] || install -m 644 "$SRC/config/teletext.example.t42" "$ETC/teletext.t42"
-# Pop Quiz questions: installed once, then yours to edit
-[[ -f "$ETC/quiz.json" ]] || install -m 644 "$SRC/config/quiz.example.json" "$ETC/quiz.json"
 ln -sf "$PREFIX/bin/lulzycastctl" /usr/local/bin/lulzycastctl
 
 # UdpServer (multicast -> HTTP relay): prebuilt binary if it runs here, else build.
@@ -144,15 +142,21 @@ if [[ -n "$NEW_CONFIG" ]]; then
   install -m 644 "$NEW_CONFIG" "$CONFIG"
   echo "config: installed $NEW_CONFIG -> $CONFIG"
 elif [[ ! -f "$CONFIG" ]]; then
-  install -m 644 "$SRC/config/channels.json.example" "$CONFIG"
-  say "Fresh install: edit $CONFIG, then run: lulzycastctl apply"
+  # the example's settings, but no channels: you add yours in the settings page
+  python3 -c 'import json, sys
+c = json.load(open(sys.argv[1]))
+c["channels"], c["multiplexes"] = {}, {}
+json.dump(c, open(sys.argv[2], "w"), indent=2, ensure_ascii=False)' "$SRC/config/channels.json.example" "$CONFIG"
+  chmod 644 "$CONFIG"
+  systemctl start lulzycast-web.service
+  say "Fresh install done"
   cat <<EOF
-  The config starts with no channels. Easiest: set a password for the settings
-  page with `lulzycastctl web-password`, run `lulzycastctl apply`, then open
-  http://<this server>:8088/ from your LAN and set everything up there.
-  Or edit the file: set the network IDs/names and "http.public_base_url", add
-  channels with `lulzycastctl add`, run `lulzycastctl apply`.
-  Step by step: $PREFIX/TUTORIAL.md (reference: README.md).
+  Next:
+    1. sudo lulzycastctl web-password      (pick a password for the settings page)
+    2. open http://<this server>:8088/ from your home network
+    3. Settings: your network name and public URL. Channels: add your streams.
+       Then "Review & apply" starts them.
+  The settings page only answers on your local network. Don't open it to the internet.
 EOF
   exit 0
 fi

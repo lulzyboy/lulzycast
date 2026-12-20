@@ -246,56 +246,8 @@ def song_identity(cfg: dict, ch_key: str, song: str, now_utc: datetime.datetime)
     start = now_utc.replace(microsecond=0)
     state[ch_key] = {"song": song, "eid": eid, "start": start.isoformat()}
     atomic_write(path, json.dumps(state))
-    history_add(ch_key, song, start)
     return eid, start
 
-
-HISTORY_FILE = "/var/lib/lulzycast/nowplaying_history.json"
-HISTORY_KEEP = 15
-
-
-def history_load() -> dict:
-    try:
-        with open(HISTORY_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
-
-
-SEEN_FILE = "/var/lib/lulzycast/nowplaying_seen.json"
-SEEN_KEEP = 5000          # songs remembered per channel (oldest first-plays dropped)
-NEW_HOURS = 24            # "NEW" = first played on the channel within this many hours
-
-
-def seen_load() -> dict:
-    try:
-        with open(SEEN_FILE, encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        d = {}
-    d.setdefault("since", {})
-    d.setdefault("songs", {})
-    return d
-
-
-def history_add(ch_key: str, song: str, start: datetime.datetime) -> None:
-    """Remember the last HISTORY_KEEP songs per channel (teletext "recently played"),
-    and when each song was first heard on the channel (for the NEW tags)."""
-    h = history_load()
-    lst = h.get(ch_key, [])
-    if lst and lst[0]["song"] == song:
-        return
-    h[ch_key] = ([{"song": song, "start": start.isoformat()}] + lst)[:HISTORY_KEEP]
-    atomic_write(HISTORY_FILE, json.dumps(h, indent=1))
-    sn = seen_load()
-    sn["since"].setdefault(ch_key, start.isoformat())
-    songs = sn["songs"].setdefault(ch_key, {})
-    if song not in songs:
-        songs[song] = start.isoformat()
-        if len(songs) > SEEN_KEEP:
-            for old in sorted(songs, key=songs.get)[:len(songs) - SEEN_KEEP]:
-                del songs[old]
-        atomic_write(SEEN_FILE, json.dumps(sn))
 
 
 def build_pf(cfg: dict, ch_key: str, ch_cfg: dict, events: list, now_utc: datetime.datetime):
@@ -485,20 +437,10 @@ def ttx_page_number(n) -> tuple:
     return int(s[0]) & 7, int(s[1:], 16)
 
 
-def ttx_page_int(mag: int, page: int) -> int:
-    """(magazine, page byte) -> 401"""
-    return (mag or 8) * 100 + int(f"{page:02X}")
-
-
-def ttx_header(mag: int, page: int, *parts, subcode=None, subtitle=False, suppress_header=False) -> bytes:
-    # page units/tens, subcode (default 3F7F = no subpages; 1, 2... = carousel subpages),
-    # control bits: C6 subtitle, C7 suppress header (subtitle pages); parallel mode, English
-    sc = 0x3F7F if subcode is None else subcode
-    s1, s2, s3, s4 = sc & 0xF, (sc >> 4) & 0x7, (sc >> 8) & 0xF, (sc >> 12) & 0x3
-    if subtitle:
-        s4 |= 0x8                       # C6
-    ctrl = bytes([TTX_HAM[page & 0xF], TTX_HAM[page >> 4], TTX_HAM[s1], TTX_HAM[s2],
-                  TTX_HAM[s3], TTX_HAM[s4], TTX_HAM[0x1 if suppress_header else 0], TTX_HAM[0]])
+def ttx_header(mag: int, page: int, *parts) -> bytes:
+    # page units/tens, subcode 3F7F (no subpages), control bits clear (parallel, English)
+    ctrl = bytes([TTX_HAM[page & 0xF], TTX_HAM[page >> 4], TTX_HAM[0xF], TTX_HAM[0x7],
+                  TTX_HAM[0xF], TTX_HAM[0x3], TTX_HAM[0], TTX_HAM[0]])
     raw = b"".join(bytes([p]) if isinstance(p, int) else ttx_text(p) for p in parts)
     return ttx_mrag(mag, 0) + ctrl + ttx_parity(raw[:32].ljust(32, b" "))
 
@@ -538,7 +480,8 @@ def build_guide_page(cfg: dict, ch_cfg: dict, events: list, now_utc, nav: list) 
         return dt.replace(tzinfo=utc).astimezone(tz)
 
     rows = [ttx_header(mag, page, CYAN, ttx_brand(cfg), WHITE, "Guide", " " * 6, WHITE, "00:00:00"),  # clock overwritten live
-            *ttx_banner(mag, ttx_chan_title(name)),
+            ttx_row(mag, 1, BLUE, NEW_BG, WHITE, DOUBLE, " " + name.upper()),
+            ttx_row(mag, 2, BLUE, NEW_BG),
             ttx_row(mag, 3, YELLOW, "Today", WHITE, now_local.strftime("%A %d %B")),
             ttx_row(mag, 4, BLUE, "-" * 38)]
 
@@ -630,7 +573,8 @@ def build_schedule_pages(cfg: dict, chans: list, events_by_channel: dict, now_ut
     mag, pg = ttx_num(base)
     day_labels = [(today + datetime.timedelta(days=d)).strftime("%a") for d in range(days)]
     rows = [ttx_header(mag, pg, CYAN, brand, WHITE, "Schedule", " " * 3, WHITE, "00:00:00"),
-            *ttx_banner(mag, f"{days} Day Schedule"),
+            ttx_row(mag, 1, BLUE, NEW_BG, WHITE, DOUBLE, f" {days} DAY SCHEDULE"),
+            ttx_row(mag, 2, BLUE, NEW_BG),
             ttx_row(mag, 3, WHITE, "Enter a page number to see a day."),
             ttx_row(mag, 4),
             ttx_row(mag, 5, " " * 9, YELLOW, " ".join(f"{x:<3}" for x in day_labels))]
@@ -673,7 +617,8 @@ def build_schedule_pages(cfg: dict, chans: list, events_by_channel: dict, now_ut
             day = today + datetime.timedelta(days=d)
             label = "Today" if d == 0 else "Tomorrow" if d == 1 else day.strftime("%A")
             rows = [ttx_header(mag, pg, CYAN, brand, WHITE, "Schedule", " " * 3, WHITE, "00:00:00"),
-                    *ttx_banner(mag, ttx_chan_title(c["service_name"])),
+                    ttx_row(mag, 1, BLUE, NEW_BG, WHITE, DOUBLE, " " + c["service_name"].upper()[:36]),
+                    ttx_row(mag, 2, BLUE, NEW_BG),
                     ttx_row(mag, 3, YELLOW, label, WHITE, day.strftime("%a %d %B" if d < 2 else "%d %B"))]
             if d == 0:   # today: what is still to come (and what is on now)
                 todays = [e for e in evs if local(e[1]).date() <= day
@@ -708,504 +653,6 @@ def build_schedule_pages(cfg: dict, chans: list, events_by_channel: dict, now_ut
     return pages
 
 
-# ------------------------------------------------------------------ weather pages
-G_GREEN, G_BLUE = 0x12, 0x14          # graphics (mosaic) colours
-WEATHER_STALE_SECONDS = 3 * 3600
-
-
-def weather_settings(cfg: dict) -> dict:
-    w = cfg.get("weather", {})
-    return {"enabled": bool(w.get("enabled", False)), "map_page": int(w.get("map_page", 400)),
-            "list_page": int(w.get("list_page", 401)), "file": w.get("file", "/var/lib/lulzycast/weather.json")}
-
-
-def temp_colour(t: float) -> int:
-    return WHITE if t < 0 else CYAN if t < 10 else YELLOW if t < 20 else RED
-
-
-def temp_text(t: float) -> str:
-    v = round(t)
-    return str(0 if v == 0 else v)
-
-
-def weather_current(cfg: dict, now_utc) -> tuple:
-    """-> ({city: values} with only fresh cities, 'updated' local time string) or ({}, None)."""
-    import lulzycast_weather as vw
-    d = vw.load(weather_settings(cfg)["file"]) or {}
-    fresh = {}
-    for name, v in d.get("cities", {}).items():
-        try:
-            t = datetime.datetime.fromisoformat(v["t"]).astimezone(datetime.timezone.utc).replace(tzinfo=None)
-        except (KeyError, ValueError):
-            continue
-        if (now_utc - t).total_seconds() <= WEATHER_STALE_SECONDS and v.get("temp") is not None:
-            fresh[name] = v
-    upd = None
-    if fresh and d.get("updated"):
-        upd = datetime.datetime.fromisoformat(d["updated"]).astimezone(guide_tz(cfg)).strftime("%H:%M")
-    return fresh, upd
-
-
-def build_weather_map(cfg: dict, data: dict, updated, mag: int, pg: int, list_num) -> bytes:
-    """Page: Europe in mosaic graphics (land green, sea blue), each capital's temperature on it."""
-    import lulzycast_weather as vw
-    X0, X1, Y0 = 3, 3 + vw.MAP_W // 2, 3          # map columns X0..X1-1, rows Y0..Y0+MAP_H/3-1
-    nrows = vw.MAP_H // 3
-    grid = {}                                     # (row, col) -> cell value
-    for r in range(nrows):
-        for c in range(vw.MAP_W // 2):
-            bits = 0
-            for i, (dx, dy) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2))):
-                if vw.MASK[r * 3 + dy][c * 2 + dx] == "#":
-                    bits |= (1, 2, 4, 8, 16, 64)[i]
-            grid[(Y0 + r, X0 + c)] = 0x20 + bits
-    # labels: [alpha colour][digits][graphics green], placed at or next to the capital
-    used = set()
-    placed, missed = 0, []
-    order = sorted(data.items(), key=lambda kv: next((i for i, c in enumerate(vw.CAPITALS) if c[0] == kv[0]), 99))
-    caps = {c[0]: c for c in vw.CAPITALS}
-    for name, v in order:
-        if name not in caps:
-            continue
-        px, py = vw.to_pixel(caps[name][2], caps[name][3])
-        row0, col0 = Y0 + py // 3, X0 + px // 2
-        txt = temp_text(v["temp"])
-        done = False
-        for dr in (0, -1, 1, -2, 2):
-            for dc in (0, -1, 1, -2, 2, -3, 3):
-                row, start = row0 + dr, col0 + dc
-                cells = range(start - 1, start + len(txt) + 1)
-                if not (Y0 <= row < Y0 + nrows) or cells[0] < X0 or cells[-1] > X1 - 1:
-                    continue
-                if any((row, c) in used for c in range(cells[0] - 1, cells[-1] + 2)):
-                    continue                     # keep one free cell between labels
-                grid[(row, cells[0])] = temp_colour(v["temp"])
-                for i, ch in enumerate(txt):
-                    grid[(row, start + i)] = ord(ch)
-                grid[(row, cells[-1])] = G_GREEN
-                used.update((row, c) for c in cells)
-                done = True
-                break
-            if done:
-                break
-        if done:
-            placed += 1
-        else:
-            missed.append(name)
-    legend = {Y0 + 1: (WHITE, "below 0"), Y0 + 2: (CYAN, "0 to 9"),
-              Y0 + 3: (YELLOW, "10 to 19"), Y0 + 4: (RED, "20 and up")}
-    if missed:
-        legend[Y0 + 9] = (WHITE, f"{len(missed)} more:")
-        legend[Y0 + 10] = (WHITE, f"page {list_num}")
-    rows = [ttx_header(mag, pg, CYAN, ttx_brand(cfg), WHITE, "Weather", " " * 4, WHITE, "00:00:00"),
-            *ttx_banner(mag, "Weather")]
-    for r in range(Y0, Y0 + nrows):
-        cells = [G_BLUE, NEW_BG, G_GREEN] + [grid.get((r, c), 0x20) for c in range(X0, X1)]
-        if r in legend:
-            col, text = legend[r]
-            cells += [0x20] * (30 - len(cells)) + [col] + list(ttx_text(text))
-        rows.append(ttx_row(mag, r, *cells))
-    rows.append(ttx_row(mag, 23, WHITE, f"Updated {updated}" if updated else "", " " * 3, CYAN, "Data: MET Norway"))
-    rows.append(ttx_row(mag, 24, RED, "Now", GREEN, "5 Days", CYAN, "Index"))
-    rows.append(ttx_links(mag, [ttx_num(list_num), ttx_num(list_num + 1), ttx_num(100), ttx_num(100), ttx_num(100)]))
-    return b"".join(rows)
-
-
-def build_weather_list(cfg: dict, data: dict, updated, mag: int, pg: int, map_num) -> bytes:
-    """Page: every capital (two columns): name, temperature now, weather."""
-    import lulzycast_weather as vw
-    rows = [ttx_header(mag, pg, CYAN, ttx_brand(cfg), WHITE, "Weather", " " * 4, WHITE, "00:00:00"),
-            *ttx_banner(mag, "The Weather: Now"),
-            ttx_row(mag, 3, YELLOW, f"{'City':<10}", " Now Wx  ", YELLOW, f"{'City':<10}", " Now Wx")]
-    names = [c[0] for c in vw.CAPITALS]
-    half = (len(names) + 1) // 2
-
-    def cell(name):
-        v = data.get(name)
-        if not v:
-            return [WHITE, f"{name[:10]:<10}", WHITE, "  - ", "    "]
-        return [WHITE, f"{name[:10]:<10}", temp_colour(v["temp"]), f"{temp_text(v['temp']):>3}", CYAN, f"{v.get('word', ''):<4}"]
-    row = 4
-    for i in range(half):
-        parts = cell(names[i]) + (cell(names[half + i]) if half + i < len(names) else [])
-        rows.append(ttx_row(mag, row, *parts))
-        row += 1
-    while row <= 21:
-        rows.append(ttx_row(mag, row))
-        row += 1
-    rows.append(ttx_row(mag, 22, WHITE, "Colours: ", WHITE, "<0", CYAN, "0-9", YELLOW, "10-19", RED, "20+"))
-    rows.append(ttx_row(mag, 23, WHITE, f"Updated {updated}" if updated else "", " " * 3, CYAN, "Data: MET Norway"))
-    rows.append(ttx_row(mag, 24, RED, "Map", GREEN, "5 Days", CYAN, "Index"))
-    rows.append(ttx_links(mag, [ttx_num(map_num), ttx_num(ttx_page_int(mag, pg) + 1), ttx_num(100), ttx_num(100), ttx_num(100)]))
-    return b"".join(rows)
-
-
-FLASH, STEADY, CONCEAL, START_BOX, END_BOX = 0x08, 0x09, 0x18, 0x0B, 0x0A
-
-
-# Optional station logo, kept outside the package in LOGO_FILE (JSON):
-#   {"name": "Station", "small": [6 rows], "big": [15 rows], "big_caption": "TELEVISION"}
-# Rows are strings of "#" (pixel on) and "." in teletext sextant pixels (2 per character
-# column, 3 per row). "small" goes in the title bar of every page (2 rows); "big" and
-# "big_caption" go on the home page (make_home_page.py). "name" is dropped from the front
-# of channel names in the title bar, since the logo already shows it. No file: the title
-# bar is the plain double-height title.
-LOGO_FILE = os.environ.get("LULZYCAST_TELETEXT_LOGO", "/etc/lulzycast/teletext_logo.json")
-_logo_cache = {"mtime": None, "logo": {}}
-
-
-def load_logo() -> dict:
-    try:
-        mtime = os.path.getmtime(LOGO_FILE)
-    except OSError:
-        return {}
-    if mtime != _logo_cache["mtime"]:
-        try:
-            with open(LOGO_FILE, encoding="utf-8") as f:
-                logo = json.load(f)
-            small = logo.get("small") or []
-            if small and (len(small) != 6 or len({len(r) for r in small}) != 1):
-                raise ValueError("'small' must be 6 rows of equal length")
-            if small and (len(small[0]) + 1) // 2 > 30:
-                raise ValueError("'small' is wider than 30 columns")
-        except (OSError, ValueError) as exc:
-            warn_once(f"teletext logo {LOGO_FILE}: {exc}; not used")
-            logo = {}
-        _logo_cache.update(mtime=mtime, logo=logo)
-    return _logo_cache["logo"]
-
-
-def mosaic_cells(px: list) -> list:
-    """Pixel rows ('#'/'.', a multiple of 3 rows) -> one list of mosaic bytes per text row."""
-    width = len(px[0]) + len(px[0]) % 2
-    px = [r.ljust(width, ".") for r in px]
-    out = []
-    for r in range(len(px) // 3):
-        cells = []
-        for c in range(width // 2):
-            bits = 0
-            for i, (dx, dy) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2))):
-                if px[3 * r + dy][2 * c + dx] == "#":
-                    bits |= (1, 2, 4, 8, 16, 64)[i]
-            cells.append(0x20 + bits)
-        out.append(cells)
-    return out
-
-
-def ttx_chan_title(name: str) -> str:
-    """Channel name for the title bar: 'Station Classic SD' -> 'CLASSIC SD' when the logo's
-    name is 'Station' (the logo already shows it), else the whole name."""
-    brand = (load_logo().get("name") or "").strip()
-    if brand and load_logo().get("small") and name.lower().startswith(brand.lower() + " "):
-        name = name[len(brand) + 1:]
-    return name.upper()
-
-
-def ttx_banner(mag: int, title: str, right: str = "") -> list:
-    """Rows 1-2, blue bar. With a logo: the small logo on the left, the title beside it (a long
-    title carries on to row 2) and optional right-hand text on row 2. Without: double-height
-    title with the right-hand text at the end."""
-    small = load_logo().get("small")
-    if not small:
-        t = " " + title
-        if right:
-            t = t[:35 - len(right)].ljust(35 - len(right)) + right
-        return [ttx_row(mag, 1, BLUE, NEW_BG, WHITE, DOUBLE, t), ttx_row(mag, 2, BLUE, NEW_BG)]
-    logo = mosaic_cells(small)
-    room = 40 - 4 - len(logo[0])
-    t1, t2 = title, ""
-    if len(title) > room:
-        colon = title.find(": ")
-        cut = colon + 1 if 0 < colon < room else title.rfind(" ", 0, room + 1)
-        cut = cut if cut > 0 else room
-        t1, t2 = title[:cut], title[cut:].strip()
-    lead = [BLUE, NEW_BG, 0x17]
-    row2 = [WHITE, t2[:room]]
-    if right:
-        right = right[:room - 2]
-        row2 = [WHITE, t2[:room - 2 - len(right)].ljust(room - 1 - len(right)), CYAN, right]
-    return [ttx_row(mag, 1, *lead, *logo[0], WHITE, t1[:room]),
-            ttx_row(mag, 2, *lead, *logo[1], *row2)]
-
-
-def ttx_wrap(text: str, width: int) -> list:
-    import textwrap
-    return textwrap.wrap(text, width) or [""]
-
-
-def build_weather_forecast(cfg: dict, data: dict, updated, mag: int, pg: int, st: dict) -> list:
-    """5-day daytime highs + sunrise/sunset for every capital: carousel subpages 1, 2..."""
-    import lulzycast_weather as vw
-    tz = guide_tz(cfg)
-    today = datetime.datetime.now(tz).date()
-    dates = [today + datetime.timedelta(days=i) for i in range(5)]
-    labels = "".join(f" {d.strftime('%a')}" for d in dates)
-    caps = vw.CAPITALS
-    per = 14
-    groups = [caps[i:i + per] for i in range(0, len(caps), per)]
-    pages = []
-    for gi, grp in enumerate(groups):
-        rows = [ttx_header(mag, pg, CYAN, ttx_brand(cfg), WHITE, "Weather", " " * 4, WHITE, "00:00:00", subcode=gi + 1)]
-        rows += ttx_banner(mag, "The Weather: 5 Days", f"{gi + 1}/{len(groups)}")
-        rows.append(ttx_row(mag, 3, YELLOW, f"{'City':<9}", labels, " Rise-Set"))
-        row = 4
-        for name, cc, lat, lon, ctz in grp:
-            v = data.get(name) or {}
-            byd = {e["date"]: e for e in v.get("days", [])}
-            parts = [f"{name[:10]:<10}"]          # rows start in white: no colour code needed
-            for d in dates:
-                e = byd.get(d.isoformat())
-                parts += [temp_colour(e["high"]), f"{temp_text(e['high']):>3}"] if e else [WHITE, "  -"]
-            sun = vw.sun_times(lat, lon, dates[0], ctz)
-            parts += [CYAN, (sun[0].replace(":", "") + "-" + sun[1].replace(":", "")) if sun else "   -"]
-            rows.append(ttx_row(mag, row, *parts))
-            row += 1
-        while row <= 20:
-            rows.append(ttx_row(mag, row))
-            row += 1
-        rows.append(ttx_row(mag, 21, WHITE, "Daytime highs. Sunrise-sunset, local."))
-        rows.append(ttx_row(mag, 22))
-        rows.append(ttx_row(mag, 23, WHITE, f"Updated {updated}" if updated else "", " " * 3, CYAN, "Data: MET Norway"))
-        rows.append(ttx_row(mag, 24, RED, "Map", GREEN, "Now", CYAN, "Index"))
-        rows.append(ttx_links(mag, [ttx_num(st["map_page"]), ttx_num(st["list_page"]), ttx_num(100), ttx_num(100), ttx_num(100)]))
-        pages.append(b"".join(rows))
-    return pages
-
-
-# ------------------------------------------------------------------ recently played
-def recent_settings(cfg: dict) -> dict:
-    r = cfg.get("teletext", {}).get("recently_played", {})
-    return {"enabled": bool(r.get("enabled", False)), "offset": int(r.get("offset", 10)),
-            "channels": list(r.get("channels", []))}
-
-
-def build_recent_pages(cfg: dict, now_utc) -> list:
-    """Per channel (teletext_guide_page + offset): the last songs, newest first, NOW flashing."""
-    rs = recent_settings(cfg)
-    if not rs["enabled"]:
-        return []
-    chans = [(k, cfg["channels"][k]) for k in rs["channels"]
-             if k in cfg["channels"] and cfg["channels"][k].get("teletext_guide_page")]
-    if not chans:
-        return []
-    tz, utc = guide_tz(cfg), datetime.timezone.utc
-    hist = history_load()
-    sn = seen_load()
-    fresh = int(cfg.get("nowplaying_fresh_seconds", 1800))
-    nums = [int(c["teletext_guide_page"]) + rs["offset"] for _, c in chans]
-    pages = []
-    for i, (k, c) in enumerate(chans):
-        mag, pg = ttx_num(nums[i])
-        rows = [ttx_header(mag, pg, CYAN, ttx_brand(cfg), WHITE, "Played", " " * 5, WHITE, "00:00:00")]
-        rows += ttx_banner(mag, "Recently Played", c["service_name"].split()[-1][:10])
-        rows.append(ttx_row(mag, 3, YELLOW, " No", CYAN, "Time ", YELLOW, "Artist - Title"))
-        row = 4
-        items = hist.get(k, [])
-        now_aw = now_utc.replace(tzinfo=utc)
-        since = sn["since"].get(k)
-        tags_on = bool(since) and (now_aw - datetime.datetime.fromisoformat(since).replace(tzinfo=utc)).total_seconds() >= NEW_HOURS * 3600
-        firsts = sn["songs"].get(k, {})
-        if not items:
-            rows.append(ttx_row(mag, row, WHITE, "No songs recorded yet."))
-            row += 1
-        for j, e in enumerate(items[:HISTORY_KEEP]):
-            st_utc = datetime.datetime.fromisoformat(e["start"]).replace(tzinfo=utc)
-            # time column (6 cells): "HH:MM" in cyan, or a flashing green NOW for the current song
-            if j == 0 and (now_aw - st_utc).total_seconds() <= fresh:
-                when = [FLASH, GREEN, "NOW", STEADY]
-            else:
-                when = [CYAN, st_utc.astimezone(tz).strftime("%H:%M")]
-            first = firsts.get(e["song"])
-            is_new = tags_on and first and (now_aw - datetime.datetime.fromisoformat(first).replace(tzinfo=utc)).total_seconds() <= NEW_HOURS * 3600
-            tag = [RED, FLASH, "NEW"] if is_new else []
-            rows.append(ttx_row(mag, row, YELLOW, f"{j + 1:>2}", *when, WHITE if j % 2 == 0 else CYAN,
-                                f"{e['song'][:25]:<25}" if tag else e["song"][:30], *tag))
-            row += 1
-        while row <= 20:
-            rows.append(ttx_row(mag, row))
-            row += 1
-        rows.append(ttx_row(mag, 21, RED, FLASH, "NEW", STEADY, WHITE, f"first played in the last {NEW_HOURS} hours"))
-        rows.append(ttx_row(mag, 22))
-        rows.append(ttx_row(mag, 23))
-        prev_n, next_n = nums[i - 1], nums[(i + 1) % len(nums)]
-        prev_s = chans[i - 1][1]["service_name"].split()[-1][:8]
-        next_s = chans[(i + 1) % len(chans)][1]["service_name"].split()[-1][:8]
-        rows.append(ttx_row(mag, 24, RED, prev_s, GREEN, next_s, YELLOW, "On now", CYAN, "Index"))
-        rows.append(ttx_links(mag, [ttx_num(prev_n), ttx_num(next_n), ttx_num(int(c["teletext_guide_page"])),
-                                    ttx_num(100), ttx_num(100)]))
-        pages.append(b"".join(rows))
-    return pages
-
-
-# ------------------------------------------------------------------ pop quiz
-def quiz_settings(cfg: dict) -> dict:
-    q = cfg.get("quiz", {})
-    return {"enabled": bool(q.get("enabled", False)), "page": int(q.get("page", 700)),
-            "questions": max(1, min(10, int(q.get("questions", 10)))),
-            "file": q.get("file", "/etc/lulzycast/quiz.json"), "title": q.get("title", "Pop Quiz")}
-
-
-def build_quiz_pages(cfg: dict, now_utc) -> list:
-    """Intro <page>, question i on <page>+i, "correct" on <page>+10+i, "wrong" on <page>+20+i.
-    Teletext is one-way: each answer key links to the right or the wrong page. New set daily."""
-    import random
-    qs = quiz_settings(cfg)
-    if not qs["enabled"]:
-        return []
-    try:
-        with open(qs["file"], encoding="utf-8") as f:
-            pool = [q for q in json.load(f)["questions"] if q.get("q") and q.get("answer") and len(q.get("wrong", [])) >= 3]
-    except (OSError, ValueError, KeyError) as exc:
-        warn_once(f"quiz: cannot read {qs['file']}: {exc}")
-        return []
-    if not pool:
-        return []
-    n = min(qs["questions"], len(pool))
-    day = datetime.datetime.now(guide_tz(cfg)).date()
-    rng = random.Random(day.toordinal())
-    chosen = rng.sample(pool, n)
-    base, title, letters = qs["page"], qs["title"], "ABCD"
-    keys = [RED, GREEN, YELLOW, CYAN]
-    head = lambda m, p: ttx_header(m, p, CYAN, ttx_brand(cfg), WHITE, "Quiz", " " * 7, WHITE, "00:00:00")
-    pages = []
-
-    m, p = ttx_num(base)
-    rows = [head(m, p)] + ttx_banner(m, title)
-    body = {4: [WHITE, f"{n} music questions, new every day."],
-            6: [WHITE, "Answer each one with the coloured keys:"],
-            8: [RED, "A", GREEN, "B", YELLOW, "C", CYAN, "D"],
-            10: [WHITE, "One wrong answer: back to the start!"],
-            12: [WHITE, "The answers are shown at the end."],
-            16: [YELLOW, "Press RED to start."]}
-    rows += [ttx_row(m, r, *body.get(r, [])) for r in range(3, 24)]
-    rows.append(ttx_row(m, 24, RED, "Start", CYAN, "Index"))
-    rows.append(ttx_links(m, [ttx_num(base + 1), ttx_num(100), ttx_num(100), ttx_num(100), ttx_num(100)]))
-    pages.append(b"".join(rows))
-
-    for i, q in enumerate(chosen, 1):
-        answers = [q["answer"]] + list(q["wrong"][:3])
-        rng.shuffle(answers)
-        right = answers.index(q["answer"])
-        right_page, wrong_page = base + 10 + i, base + 20 + i
-        # question
-        m, p = ttx_num(base + i)
-        rows = [head(m, p)] + ttx_banner(m, title, f"{i}/{n}")
-        body = {}
-        for j, line in enumerate(ttx_wrap(q["q"], 38)[:5]):
-            body[4 + j] = [WHITE, line]
-        for j, a in enumerate(answers):
-            body[10 + 2 * j] = [keys[j], letters[j], WHITE, a[:35]]
-        body[19] = [CYAN, "Answer with the coloured keys."]
-        rows += [ttx_row(m, r, *body.get(r, [])) for r in range(3, 24)]
-        rows.append(ttx_row(m, 24, RED, "A     ", GREEN, "B     ", YELLOW, "C     ", CYAN, "D"))
-        rows.append(ttx_links(m, [ttx_num(right_page if j == right else wrong_page) for j in range(4)] + [ttx_num(base)]))
-        pages.append(b"".join(rows))
-        # correct
-        m, p = ttx_num(right_page)
-        rows = [head(m, p)] + ttx_banner(m, title, f"{i}/{n}")
-        if i < n:
-            body = {5: [GREEN, DOUBLE, "CORRECT!"], 8: [WHITE, f"That's {i} out of {n}."],
-                    11: [YELLOW, f"Press RED for question {i + 1}."]}
-            links, cap = [ttx_num(base + i + 1)], [RED, "Next question"]
-        else:
-            body = {4: [GREEN, DOUBLE, "WELL DONE!"], 6: [WHITE, f"You got all {n} right! The answers:"]}
-            for j, cq in enumerate(chosen):                  # recap: one line per question
-                body[8 + j] = [CYAN, f"{j + 1:>2}", WHITE, cq["answer"][:35]]
-            body[19] = [WHITE, "New questions tomorrow."]
-            body[21] = [YELLOW, "Press RED to play again."]
-            links, cap = [ttx_num(base)], [RED, "Play again"]
-        rows += [ttx_row(m, r, *body.get(r, [])) for r in range(3, 24)]
-        rows.append(ttx_row(m, 24, *cap, CYAN, "Index"))
-        rows.append(ttx_links(m, links + [ttx_num(100)] * 4))
-        pages.append(b"".join(rows))
-        # wrong
-        m, p = ttx_num(wrong_page)
-        rows = [head(m, p)] + ttx_banner(m, title, f"{i}/{n}")
-        body = {5: [RED, DOUBLE, "WRONG!"], 8: [WHITE, f"You got {i - 1} right."],
-                10: [WHITE, "Get all of them right to see"], 11: [WHITE, "the answers at the end."],
-                14: [YELLOW, "Press RED to start again."]}
-        rows += [ttx_row(m, r, *body.get(r, [])) for r in range(3, 24)]
-        rows.append(ttx_row(m, 24, RED, "Start again", CYAN, "Index"))
-        rows.append(ttx_links(m, [ttx_num(base + 1)] + [ttx_num(100)] * 4))
-        pages.append(b"".join(rows))
-    return pages
-
-
-# ------------------------------------------------------------------ now-playing subtitles
-def subtitle_settings(cfg: dict) -> dict:
-    s = cfg.get("teletext", {}).get("subtitles", {})
-    return {"enabled": bool(s.get("enabled", False)), "page": int(s.get("page", 888))}
-
-
-def build_subtitle_page(cfg: dict, ch_cfg: dict) -> bytes:
-    """Page 888 for one channel: the current song in a box (subtitle page, header hidden)."""
-    ss = subtitle_settings(cfg)
-    mag, pg = ttx_num(ss["page"])
-    lines = []
-    np = ch_cfg.get("nowplaying_file", "")
-    fresh = int(cfg.get("nowplaying_fresh_seconds", 1800))
-    try:
-        if np and time.time() - os.path.getmtime(np) <= max(fresh, 3600 * 6):
-            with open(np, encoding="utf-8", errors="replace") as f:
-                song = f.read().strip()
-            if song:
-                if " - " in song:
-                    artist, title = song.split(" - ", 1)
-                    lines = [artist.strip()[:34], title.strip()[:34]]
-                else:
-                    lines = ttx_wrap(song, 34)[:2]
-    except OSError:
-        pass
-    rows = [ttx_header(mag, pg, subtitle=True, suppress_header=True)]
-    for r, line in zip((20, 22), lines + ["", ""]):
-        if line:
-            pad = max(0, (40 - len(line) - 7) // 2)
-            rows.append(ttx_row(mag, r, " " * pad, YELLOW, DOUBLE, START_BOX, START_BOX, line, END_BOX, END_BOX))
-        else:
-            rows.append(ttx_row(mag, r))
-        rows.append(ttx_row(mag, r + 1))
-    return b"".join(rows)
-
-
-def write_channel_teletext(cfg: dict) -> None:
-    """<runtime>/<channel>_teletext.t42: pages that differ per channel (now-playing subtitles)."""
-    ss = subtitle_settings(cfg)
-    for k, c in cfg["channels"].items():
-        path = os.path.join(cfg["runtime_dir"], f"{k}_teletext.t42")
-        data = build_subtitle_page(cfg, c) if ss["enabled"] and c.get("enabled", True) else b""
-        try:
-            with open(path, "rb") as f:
-                if f.read() == data:
-                    continue
-        except OSError:
-            pass
-        with open(path + ".tmp", "wb") as f:
-            f.write(data)
-        os.replace(path + ".tmp", path)
-
-
-def build_weather_pages(cfg: dict, now_utc) -> list:
-    st = weather_settings(cfg)
-    if not st["enabled"]:
-        return []
-    data, updated = weather_current(cfg, now_utc)
-    mm, mp = ttx_num(st["map_page"])
-    lm, lp = ttx_num(st["list_page"])
-    if not data:
-        out = []
-        for (m, p, title) in ((mm, mp, "Weather"), (lm, lp, "The Weather: Now")):
-            rows = [ttx_header(m, p, CYAN, ttx_brand(cfg), WHITE, "Weather", " " * 4, WHITE, "00:00:00"),
-                    *ttx_banner(m, title),
-                    ttx_row(m, 4, WHITE, "Weather data is not available"), ttx_row(m, 5, WHITE, "at the moment.")]
-            rows += [ttx_row(m, r) for r in range(6, 24)]
-            out.append(b"".join(rows))
-        return out
-    fm, fp = ttx_num(st["list_page"] + 1)
-    return [build_weather_map(cfg, data, updated, mm, mp, st["list_page"]),
-            build_weather_list(cfg, data, updated, lm, lp, st["map_page"])] + \
-        build_weather_forecast(cfg, data, updated, fm, fp, st)
-
-
 def write_teletext_guide(cfg: dict, events_by_channel: dict, now_utc) -> None:
     """Render teletext_guide_page for every channel that has one into <runtime>/teletext_guide.t42."""
     chans = [(k, c) for k, c in cfg["channels"].items()
@@ -1232,11 +679,6 @@ def write_teletext_guide(cfg: dict, events_by_channel: dict, now_utc) -> None:
             data += b"".join(build_schedule_pages(cfg, chans, events_by_channel, now_utc))
         except ValueError as exc:
             warn_once(f"teletext schedule: {exc}")
-    for what, fn in (("weather", build_weather_pages), ("recently played", build_recent_pages), ("quiz", build_quiz_pages)):
-        try:
-            data += b"".join(fn(cfg, now_utc))
-        except Exception as exc:   # an extra page must never break the guide pages
-            warn_once(f"teletext {what}: {exc}")
     try:
         with open(path, "rb") as f:
             if f.read() == data:
@@ -1289,10 +731,6 @@ def generate_all(cfg: dict):
         if boundary is not None and (next_boundary is None or boundary < next_boundary):
             next_boundary = boundary
     write_teletext_guide(cfg, events_by_channel, now_utc)
-    try:
-        write_channel_teletext(cfg)
-    except Exception as exc:
-        warn_once(f"teletext subtitles: {exc}")
 
     # Per multiplex: NIT, PAT and SDT listing all of its services (run_mux.sh
     # injects these; the members' own PSI/SI is not merged, which is far cheaper).
@@ -1342,8 +780,6 @@ def channel_epg_path(cfg: dict, ch_cfg: dict) -> str:
 def watched_mtimes(cfg: dict) -> dict[str, float]:
     """Return mtimes for XMLTV and all channel nowplaying files."""
     paths = [cfg["epg_xml"]] + [channel_epg_path(cfg, c) for c in cfg["channels"].values()]
-    if weather_settings(cfg)["enabled"]:
-        paths.append(weather_settings(cfg)["file"])   # new weather -> re-render the weather pages
     for ch_cfg in cfg["channels"].values():
         np = ch_cfg.get("nowplaying_file")
         if np:

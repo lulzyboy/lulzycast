@@ -15,9 +15,9 @@ teletext, same as real telly.
   - **SRT feeds** for TV operators
   - **an HTTP link per channel** for set-top boxes, VLC, tvheadend etc, plus an m3u playlist
   - **a TV guide (EPG)** from your XMLTV file, plus the current song as "now playing" if you've got that
-  - **teletext**, the old-school kind. guide pages, recently played, weather, a pop quiz, your own logo
+  - **teletext**, the old-school kind. a TV guide on teletext, plus whatever pages you make
   - **a technical issues screen** that kicks in by itself if a stream drops
-  - **a settings page** in your browser so you're not editing config files by hand
+  - **a settings page** in your browser, so you set it all up there and not in config files
 - if something falls over it restarts itself, and it can ping you on Telegram
 
 ### what you need
@@ -32,25 +32,30 @@ teletext, same as real telly.
 git clone https://github.com/lulzyboy/lulzycast.git
 cd lulzycast
 sudo ./install.sh
+sudo lulzycastctl web-password
 ```
 
-then:
+the last one sets the password for the settings page. then:
 
-1. open `/etc/lulzycast/channels.json` and put your channels in. the example has 3, copy one
-   for each channel you've got. at the very least change each `source` to your stream and
-   `http.public_base_url` to your site
-2. add this line inside the https `server { }` bit of your nginx site:
-   `include snippets/lulzycast-ts.conf;`
-3. `sudo lulzycastctl apply` starts everything
-4. `lulzycastctl status` shows if it's all running
+1. open `http://<your server>:8088` from your home network and log in
+2. **Settings**: put in your network name and your site's address (Public base URL)
+3. **Channels**: add your streams, one per channel. the **Test** button checks a stream
+   works before you add it
+4. hit **Review & apply**. it shows you what's going to happen, then starts everything
+5. **Status** shows if it's all running
+
+for the HTTP links there's one thing the settings page can't do: add this line inside the
+https `server { }` bit of your nginx site, then reload nginx:
+
+```nginx
+include snippets/lulzycast-ts.conf;
+```
 
 your channels are then at `https://your-site/ts/<channel>.ts` and the playlist's at
 `https://your-site/ts/playlist.m3u`. chuck that in VLC and you're watching.
 
-### the settings page
-
-set a password with `sudo lulzycastctl web-password`, then go to `http://<server>:8088`
-from your home network. don't open it to the internet, use a VPN if you're out.
+the settings page only works from your home network. don't open it up to the internet,
+use a VPN if you need it when you're out.
 
 ### updating
 
@@ -60,13 +65,13 @@ git pull
 sudo ./install.sh
 ```
 
-your config stays as it is. if the program files changed the channels restart, which is
-a few seconds of blip.
+your settings stay as they are. if the program files changed the channels restart, which
+is a few seconds of blip.
 
-### teletext
+### more
 
-see [TELETEXT.md](TELETEXT.md) for how to make your own home page, add your logo, and turn
-on the weather, quiz and the rest.
+- [TUTORIAL.md](TUTORIAL.md): setting up a new server step by step
+- [TELETEXT.md](TELETEXT.md): making your own teletext pages
 
 ---
 
@@ -135,9 +140,12 @@ MediaMTX rtsp://127.0.0.1:8554/<ch>_stream
 ```sh
 git clone https://github.com/lulzyboy/lulzycast.git    # or unpack a release tarball
 cd lulzycast
-sudo ./install.sh                         # installs deps + files, creates /etc/lulzycast/channels.json
-sudoedit /etc/lulzycast/channels.json   # set http.public_base_url, check source + deny_if
+sudo ./install.sh              # installs everything, creates /etc/lulzycast/channels.json with no channels
+sudo lulzycastctl web-password # password for the settings page
 ```
+
+Then set up the network and add channels in the settings page
+(`http://<server>:8088`, see "Settings web page"). **Review & apply** starts them.
 
 Add one line inside the **HTTPS `server {}` block** of the CDN's nginx site
 (e.g. next to its other `location` blocks):
@@ -146,12 +154,7 @@ Add one line inside the **HTTPS `server {}` block** of the CDN's nginx site
 include snippets/lulzycast-ts.conf;
 ```
 
-Then start everything:
-
-```sh
-sudo lulzycastctl apply
-lulzycastctl status
-```
+Check with `lulzycastctl status`, or the Status tab.
 
 If a site has a geo "slate" rewrite for blocked viewers, make sure it skips
 `/ts/` (the snippet already returns `403` itself via `http.deny_if`). For
@@ -173,8 +176,11 @@ of interruption on SRT and HTTP-TS; HLS is unaffected).
 
 ## Adding a stream
 
-The stream must first exist as an RTSP path (e.g. a new MediaMTX path
-`jazz_stream`). Then either let `lulzycastctl` pick free IDs:
+The stream must first exist in MediaMTX (or be reachable as SRT/RTSP). Easiest:
+**Channels → + Add a channel** in the settings page, then **Review & apply**. Free IDs,
+PIDs and ports are picked for you.
+
+From the command line instead, `lulzycastctl` picks free IDs the same way:
 
 ```sh
 sudo lulzycastctl add jazz --name "Example Jazz" --rtsp rtsp://127.0.0.1:8554/jazz_stream \
@@ -356,8 +362,7 @@ Set `"per_channel_ports": false` to run the shared port only.
 
 ## Teletext
 
-See **TELETEXT.md** for the home page, the optional logo, the generated pages
-(guide, recently played, weather, quiz, subtitles) and the quiz questions.
+See **TELETEXT.md** for making your own pages.
 
 Each channel carries the pages of `teletext.file` (or its own `teletext_file`)
 on PID video_pid+2, e.g. 1012 for music in the example config, in both the SRT and HTTP feeds.
@@ -408,6 +413,31 @@ shows live status and logs, restarts a channel, sets up Telegram alerts (with a
   last 12 h; every change needs the session's CSRF token.
 * It is plain HTTP: use it on the LAN or over a VPN. Do not port-forward it to the internet.
 * `"web": {"enabled": true, "bind": "0.0.0.0", "port": 8088, "allow": ["192.168.1.0/24"]}`
+
+## Geoblocking (Access tab)
+
+The **Access** tab picks the countries allowed to watch the HTTP links, plus IPs or
+ranges that are always let in (handy for yourself abroad). Saving it writes
+`/etc/nginx/lulzycast-access.conf`, tests nginx and reloads it.
+
+It needs three things set up once, by hand:
+
+1. **The GeoIP2 module for nginx and a country database.** On Debian/Ubuntu:
+   `apt install libnginx-mod-http-geoip2`, plus `GeoLite2-Country.mmdb` from MaxMind
+   (free account) in `/usr/share/GeoIP/`.
+2. **In the `http { }` context** (e.g. a file in `/etc/nginx/conf.d/`):
+
+   ```nginx
+   geoip2 /usr/share/GeoIP/GeoLite2-Country.mmdb {
+       $allowed_country country iso_code;
+   }
+   include /etc/nginx/lulzycast-access.conf;
+   ```
+
+   Save the Access tab once before reloading nginx, so the included file exists.
+3. **Turn it on for the HTTP links**: in **Raw JSON**, set `"deny_if": "$viewer_route != yes"`
+   under `"http"`, then **Review & apply**. Viewers from other countries get
+   "403 Not available in your region".
 
 ## Monitoring and alerts
 

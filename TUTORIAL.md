@@ -1,490 +1,331 @@
-# Setting up a new playout server
+# Setting up a new server
 
-This takes you from an empty Debian server to broadcast-ready MPEG-TS channels:
-SRT feeds for TV operators and HTTP-TS for set-top boxes, IPTV players and
-tvheadend, with full DVB service information and EPG.
+this takes you from an empty server to proper TV channels: SRT feeds for TV operators,
+and HTTP links for set-top boxes, VLC and tvheadend, with channel names, a TV guide and
+teletext.
 
-`README.md` is the full reference for every option. This file covers what to
-do, in order, and which numbers to choose.
-
----
-
-## 0. How it works
-
-```
-encoder ──SRT──► MediaMTX ──SRT (read)──► ffmpeg (video COPY) ─┬─ AAC copy ─► tsp ─► SRT for operators (shared port)
-                 :8890                                         └─ MP2 encode ► tsp ─► HTTP relay ─► STBs / VLC / tvheadend
-```
-
-* **Video is never re-encoded**, so a small server can run many channels. The only
-  encode is the audio for the HTTP variant (MP2 by default), which is cheap.
-* Each channel becomes its own constant-bitrate (CBR) MPEG-TS with fixed PIDs,
-  PAT/PMT/SDT/NIT, time tables (TDT/TOT) and EPG (EIT now/next plus a 14-day
-  schedule). Teletext is optional.
-* Everything runs as systemd services and restarts by itself. A missing
-  source just retries until it comes back.
+almost everything is done in the **settings page** in your browser. you only touch files
+or the command line where there's no other way, and this guide says when.
 
 ---
 
-## 1. Plan before you install
+## 1. how it works
 
-Fill this in first. Each item is explained below.
+```
+encoder ──SRT──► MediaMTX ──► lulzycast ─┬─► SRT for TV operators
+                                         └─► HTTP links for set-top boxes / VLC / tvheadend
+```
 
-| Item | Your value |
+- **the video is never re-encoded**, it's copied. so a small server can run loads of
+  channels. the only thing it encodes is the audio for set-top boxes (MP2), which is cheap
+- each channel becomes a proper broadcast stream with a fixed bitrate, a channel name, the
+  time, a TV guide, and teletext if you want it
+- it all restarts itself if something falls over. if a stream drops, the channel stays on
+  air and shows a backup or your "technical issues" screen until it comes back
+
+---
+
+## 2. before you start
+
+### what server
+
+rough numbers, as a share of one CPU core:
+
+| what | CPU |
 |---|---|
-| Server public address / hostname | |
-| Network name and provider name (shown on receivers) | |
-| `original_network_id` / `network_id` | |
-| `ts_id` per multiplex (e.g. HD = 1, SD = 2) | |
-| Channels: key, name, service_id, source path, resolution | |
-| Source bitrate of each channel → `muxrate` | |
-| Audio for HTTP-TS: codec / bitrate | |
-| Operators: who, which channels, passphrase? | |
-| EPG: XMLTV URL, now-playing URLs (optional) | |
+| an HD channel (1080) | about 10 % |
+| an SD channel (576) | about 6 % |
+| a multiplex while someone's watching it | about 25 % |
+| each TV operator on the shared SRT port | about 4 % |
+| MediaMTX itself | 10-60 %, depends what else it's doing |
 
-### 1.1 Server sizing
+so 5 HD + 5 SD channels is under one core, plus MediaMTX. RAM is about 70 MB a channel.
+nothing is recorded, so disk doesn't matter.
 
-All figures are measured on the production servers and given as a share of one
-CPU core:
+**bandwidth is the thing to watch**: each viewer or operator gets the full channel. 20
+people watching a 10 Mb/s channel is 200 Mb/s going out.
 
-| What | CPU | Network |
+### what you need
+
+- Debian 13 or Ubuntu 24/25, 64-bit, and root
+- **MediaMTX** taking your encoder feeds (https://github.com/bluenviron/mediamtx). the
+  simplest config that works:
+
+  ```yaml
+  srt: yes
+  srtAddress: :8890
+  paths:
+    all_others:
+  ```
+
+  encoders send to `srt://<server>:8890?streamid=publish:<name>`
+- **nginx with https**, if you want the HTTP links to go through your website (recommended)
+
+### firewall
+
+| port | who connects | what for |
 |---|---|---|
-| HD channel (1080, ~8 Mb/s source) | ~9–10 % | muxrate in, muxrate × viewers out |
-| SD channel (576, ~2.5 Mb/s source) | ~6 % | same |
-| Multiplex while someone is watching (on demand) | ~25 % | sum of members per viewer |
-| Each operator on the shared SRT port | ~4 % | muxrate per operator |
-| MediaMTX (depends on its other work) | 10–60 % | |
-
-Example: 5 HD + 5 SD channels need about 0.75 of a core plus MediaMTX. A 4-core
-desktop CPU from 2013 (i5-4570) handles that at about 50 % idle. Plan network
-bandwidth as *sum of muxrates × number of viewers/operators*. For example,
-20 HTTP viewers of a 10.5 Mb/s channel = 210 Mb/s upload.
-
-RAM: about 60–70 MB per channel. Disk: nothing is recorded.
-
-### 1.2 OS and software
-
-* Debian 13 or Ubuntu 24/25, amd64.
-* `install.sh` installs `ffmpeg` (it needs the **libtwolame** encoder, which the
-  distro builds have), Python 3 and TSDuck 3.43 (bundled for Debian 13).
-* **MediaMTX** (or any SRT source) to receive the encoder feeds. Install it
-  separately (https://github.com/bluenviron/mediamtx). Minimal config:
-
-```yaml
-srt: yes
-srtAddress: :8890
-paths:
-  all_others:
-```
-
-Encoders publish with `srt://<server>:8890?streamid=publish:<path>` and the
-playout reads them back with `srt://127.0.0.1:8890?streamid=read:<path>&mode=caller`.
-
-**Naming convention we use:** `<channel>_master` = the finished, encoded
-programme feed for broadcast (e.g. 8 Mb/s 1080). `<channel>_576` = its SD
-version. `<channel>_stream` = internal studio feeds (~30 Mb/s), which are never
-broadcast. Always use `_master` / `_576` as playout sources.
-
-### 1.3 Firewall
-
-| Port | Direction | What |
-|---|---|---|
-| UDP 8890 | encoders → server | SRT ingest (MediaMTX) |
-| UDP 9500 | operators → server | shared SRT output (`srt.shared_port`) |
-| TCP 5555 | viewers → server | HTTP-TS relay (direct mode, see 3.4) |
-| TCP 443 | viewers → server | HTTP-TS via nginx/TLS (nginx mode) |
-| TCP 8088 | your LAN only | settings web page (never forward this port) |
-
-Everything else is loopback only: multicast groups `239.27.x.x` (TTL 1, they
-never leave the box) and tsp control ports 10000+.
+| UDP 8890 | your encoders | sending streams in (MediaMTX) |
+| UDP 9500 | TV operators | the shared SRT output |
+| TCP 443 | viewers | HTTP links through nginx |
+| TCP 5555 | viewers | HTTP links without nginx (only if you go that way) |
+| TCP 8088 | **your home network only** | the settings page. never open this to the internet |
 
 ---
 
-## 2. Prepare the encoders (the sources)
+## 3. set up your encoders properly
 
-The playout copies video as it is. **What the encoder sends is exactly what
-viewers get**, so set it up for broadcast:
+lulzycast copies the video exactly as it arrives, so **what your encoder sends is what
+viewers get**. set them up like this:
 
-| Setting | HD | SD |
+| setting | HD | SD |
 |---|---|---|
-| Codec | H.264 High, level 4.0–4.2 | H.264 Main, level 3.0 |
-| Resolution / rate | 1920×1080, 25/50 fps (Europe) or 30/60 (US) | 720×576, 25/50 fps, 16:9 flag |
-| Rate control | **CBR** or capped VBR (maxrate = target, buffer ≤ 1 s) | same |
-| Video bitrate | 6–8 Mb/s (sport/high motion: 10) | 1.5–2.5 Mb/s |
-| GOP / keyframes | fixed, 1–2 s (e.g. 50 frames at 50p), no scene-cut keyframes | same |
-| Audio | AAC-LC, 48 kHz, stereo, 128–192 kb/s | same |
-| Transport | SRT to MediaMTX, latency ≥ 200 ms (≥ 4 × RTT) | same |
+| codec | H.264 High | H.264 Main |
+| size / frame rate | 1920x1080, 25 or 50 fps (Europe), 30 or 60 (US) | 720x576, 25 or 50 fps, 16:9 |
+| bitrate mode | **CBR**, or VBR with a max rate the same as the target | same |
+| video bitrate | 6-8 Mb/s (10 for sport) | 1.5-2.5 Mb/s |
+| keyframes | every 1-2 seconds, fixed. turn off scene-cut keyframes | same |
+| audio | AAC, 48 kHz, stereo, 128-192 kb/s | same |
+| SRT latency | 200 ms or more | same |
 
-Why it matters:
-* **Uncapped VBR** peaks can exceed the channel's `muxrate`, causing broken
-  timing and macroblocking on set-top boxes.
-* **Long GOPs** make channel changes slow: viewers wait for a keyframe.
-* **48 kHz** is the DVB standard. 44.1 kHz works with AAC but should be avoided.
+why:
+- **uncapped VBR** spikes go over the channel's bitrate and set-top boxes break up
+- **keyframes far apart** make channel changes slow, people stare at a black screen
+- **48 kHz** is the TV standard. 44.1 works but don't
 
-HEVC/H.265 is copied through as well, but only newer receivers can decode it.
-H.264 is the safe choice.
+H.265 gets copied too, but only newer TVs can play it. stick with H.264.
 
 ---
 
-## 3. Install
+## 4. install
 
 ```sh
-tar xzf lulzycast-<version>.tar.gz
-cd lulzycast-<version>
-sudo bash ./install.sh
+git clone https://github.com/lulzyboy/lulzycast.git
+cd lulzycast
+sudo ./install.sh
+sudo lulzycastctl web-password
 ```
 
-This installs the programs to `/opt/lulzycast` and creates
-`/etc/lulzycast/channels.json` with **no channels**. Nothing starts yet.
+the last one sets a password for the settings page (8 characters or more). then open
+`http://<server>:8088` from your home network and log in.
 
-**The easy way: the settings page.** Set a password and start it:
+it starts with **no channels**. nothing goes on air until you add some and hit
+**Review & apply**.
 
-```sh
-sudo lulzycastctl web-password      # choose a password (8+ characters)
-sudo lulzycastctl apply             # starts the page (and the monitor)
-```
+**how the settings page works**: every change goes into a draft. **Review & apply** checks
+it and tells you exactly which channels will restart, before anything happens. every
+saved version is kept under **History**, so a bad change is one click to undo.
 
-Open `http://<server LAN address>:8088/` and log in. Everything in 3.1–3.7
-can be done there: **Settings** for the global values, **Channels → Add a
-channel** for each stream (paste the source URL, press **Test** to check it
-answers), **Alerts** for Telegram, **Fault screen** to upload your slate. Edits
-collect in a draft; **Review & apply** checks them and tells you exactly which
-channels would restart before anything happens. Every save is kept on the
-**History** page, so a bad change is one click to undo.
+### 4.1 Settings
 
-The page answers only computers on private LAN ranges and needs the password.
-It is plain HTTP: use it on your LAN or over a VPN, don't port-forward it.
+the things to fill in first:
 
-The rest of this section does the same with the config file and the command line.
+- **Network name**: your TV network's name, shown on TVs
+- **Provider name**: shown next to each channel
+- **Original network id / Network id**: see below
+- **Transport stream id**: just put `1`
+- **Country code**: 3 letters, e.g. `GBR`, `DEU`, `USA`
+- **XMLTV URL**: where your TV guide lives, if you have one
+- **Public base URL**: how viewers reach you, e.g. `https://tv.example.com`
 
-### 3.1 Global settings
+**network ids**: TVs tell channels apart by network id + stream id + channel id, so that
+combo has to be unique. if you've got a registered network id (from dvbservices.com) use
+it. otherwise pick anything from **65280 to 65535**, those are for private use. if you run
+more than one server, give each its own.
 
-Edit `/etc/lulzycast/channels.json`:
+### 4.2 add your channels
 
-| Key | What to put |
-|---|---|
-| `network_name` | your network, shown in receivers' network list (NIT) |
-| `service_provider` | provider name shown with each channel (SDT) |
-| `original_network_id`, `network_id` | see below |
-| `ts_id` | transport stream ID of your main (HD) multiplex, e.g. `1` |
-| `country_code` | 3-letter ISO code (`GBR`, `EST`, `DEU` ...), used for parental rating and local time |
-| `parental_age` | default minimum age in the EPG (0 = none) |
-| `epg_url` / `epg_xml` | XMLTV guide to download hourly / where to store it (`""` = no download) |
-| `http.public_base_url` | how viewers reach this server, e.g. `http://203.0.113.10:5555` |
+**Channels → + Add a channel**, once per stream:
 
-**DVB network IDs.** Receivers use `original_network_id` (ONID) + `ts_id` +
-`service_id` to identify a channel, so the combination must be unique among
-everything an operator or receiver carries.
-* With a registered ONID (from DVB, https://www.dvbservices.com), use it.
-* Otherwise use the private range **65280–65535 (0xFF00–0xFFFF)**. The
-  template uses 65281.
-* Give every server or network its own ONID if operators may carry channels
-  from several of them, so the IDs never clash.
+- **Id**: a short name, lowercase, like `news` or `music_sd`. it's used in the links
+- **Name**: what TVs show, like `Example News`
+- **Source**: where the stream comes from. for MediaMTX that's
+  `srt://127.0.0.1:8890?streamid=read:<name>&mode=caller`. hit **Test** to check it works
 
-### 3.2 Add channels
+it picks free IDs and numbers for you. then open the channel card to set:
 
-```sh
-sudo lulzycastctl add news --name "Example News" --service-id 101 --muxrate 10500000
-sudo lulzycastctl add news_sd --name "Example News SD" --service-id 201 --muxrate 4000000 \
-     --source "srt://127.0.0.1:8890?streamid=read:news_576&mode=caller"
-```
+- **Output bitrate**: see 4.3
+- **EPG channel id**: the channel's id in your XMLTV guide
+- **Now-playing URL**: for music channels, a text file with the current song. it shows up
+  in the TV guide as "<song> on <channel>"
+- **Teletext guide page**: e.g. 101, for a TV guide page on teletext
+- **Backup sources**: tried in order if the main one drops (another stream or a video file)
+- **Transport stream ID**: **set SD channels to 2** so they don't clash with the HD ones
+- **Aspect ratio**: set SD widescreen channels to 16:9 (see 4.4)
 
-* The **key** (`news`) is the channel's short name: lowercase a–z, 0–9 and `_`.
-  It is used in URLs, the SRT stream id and systemd unit names.
-* **`--source`** defaults to `srt://127.0.0.1:8890?streamid=read:<key>_master&mode=caller`.
-  Pass it for anything else, e.g. a remote SRT listener
-  `srt://encoder.example.com:9000?mode=caller&latency=200`.
-* **`--service-id`** must be unique on the network. From it, `add` derives:
-  video PID = id×10, audio PID = id×10+1, PMT PID = id×10+9, and loopback
-  multicast groups and ports. Keep service IDs between 4 and 818 so the PIDs
-  stay valid (≤ 8190).
-* **`--xmltv-id`** = the `channel="..."` id in your XMLTV file (defaults to the key).
-* **`--nowplaying FILE --nowplaying-url URL`** (music channels): a text file
-  with the current song title. It is downloaded every 10 s and turned into a
-  4-minute "<song> on <channel>" EPG event.
+sources don't have to be SRT. RTSP, RTMP, UDP, HLS (.m3u8), a video file (it loops), a
+YouTube or Twitch link all work. see "Source types" in the README.
 
-Then edit the channel in `channels.json` for anything `add` can't set:
+### 4.3 picking the bitrate
 
-| Per-channel key | When to use it |
-|---|---|
-| `ts_id` | **SD channels: set e.g. `2`** so the SD multiplex doesn't share the HD `ts_id` |
-| `audio_language` | ISO 639-2 code, default `eng` (`est`, `deu`, `fra` ...) |
-| `http_audio_codec`, `http_audio_bitrate` | per-channel audio override (see 3.3) |
-| `http_muxrate` | if the HTTP variant needs a different rate (e.g. higher-bitrate audio) |
-| `srt_passphrase` | encryption for this channel's operators (10–79 characters) |
-| `enabled: false` | keep the settings but stop the channel |
+the output bitrate is fixed. the gaps get padded, so it has to cover the **peaks** of the
+stream, not the average:
 
-### 3.3 Choosing muxrate (bitrate)
-
-`muxrate` is the channel's constant output bitrate. The rest is filled with
-null packets ("stuffing"). It must cover the source's **peaks**, not its
-average:
-
-```
-muxrate ≥ peak video + audio (all tracks: ~0.7 Mb/s for MP2 + AC-3 + AAC) + ~0.3 Mb/s (tables, EPG, teletext) + 10–20 % margin
-```
-
-| Source | Typical source rate | muxrate |
+| stream | usually | set the output bitrate to |
 |---|---|---|
-| 1080 H.264, normal content | 6–8 Mb/s | **10 500 000** (proven with 8 Mb/s sources) |
-| 1080 H.264, sport / VBR with high peaks | 10–11 Mb/s peak | 12 000 000 – 13 000 000 |
-| 720p H.264 | 4–5 Mb/s | 6 500 000 |
-| 576 SD H.264 | 2–2.5 Mb/s | **4 000 000** |
-| 576 SD MPEG-2 | 4–5 Mb/s | 6 000 000 |
+| 1080, normal stuff | 6-8 Mb/s | **10.5** |
+| 1080, sport or spiky VBR | up to 11 Mb/s | 12-13 |
+| 720p | 4-5 Mb/s | 6.5 |
+| 576 SD H.264 | 2-2.5 Mb/s | **4** |
+| 576 SD MPEG-2 | 4-5 Mb/s | 6 |
 
-Check it after starting: `lulzycastctl probe <ch>` shows `Stuffing`. Around
-1.5–2 Mb/s for HD (0.8+ for SD) is healthy. If it drops near 0 at busy moments,
-raise the muxrate: picture breakup and timing errors on set-top boxes follow
-otherwise. Too high only wastes bandwidth.
+after it's running, check with `lulzycastctl probe <id>` on the server and look at
+**Stuffing**. about 1.5-2 Mb/s for HD (0.8+ for SD) is good. if it drops near 0 at busy
+moments, raise the bitrate or set-top boxes will break up. too high just wastes bandwidth.
 
-### 3.3b Aspect ratio (SD widescreen)
+### 4.4 SD widescreen
 
-720x576 widescreen must say 16:9 *inside the video stream*: an MPEG-TS has no other
-place for it, so a 16:9 flag in the encoder's container settings is ignored. Check
-what arrives:
+720x576 widescreen has to say 16:9 inside the video itself, otherwise TVs show it squashed
+or 4:3. easiest fix: set **Aspect ratio** to 16:9 on every SD widescreen channel. it's
+fixed while copying, no re-encode, and it does no harm if it was already right.
 
-```sh
-ffprobe -v error -select_streams v:0 -show_entries stream=sample_aspect_ratio,display_aspect_ratio \
-  "srt://127.0.0.1:8890?streamid=read:<key>_576&mode=caller"
+### 4.5 audio
+
+by default every channel carries three audio tracks:
+
+1. **MP2** first, the one every set-top box can play
+2. **AC-3** (Dolby Digital)
+3. the original **AAC**, untouched
+
+people switch with the audio button on their remote. they stay in sync. it costs about
+0.5 Mb/s a channel, which the bitrates above already allow for.
+
+in **Settings → Audio defaults** you can change the tracks, the bitrates, and the volume of
+the MP2 and AC-3 tracks (e.g. -3 dB if they're louder than you want). each channel can
+override them.
+
+### 4.6 HTTP links
+
+**through nginx** (recommended): https, a per-viewer stream limit, and geoblocking if you
+want it. this is the one file edit you can't avoid: add this line inside the https
+`server { }` block of your nginx site, then reload nginx:
+
+```nginx
+include snippets/lulzycast-ts.conf;
 ```
 
-`64:45,16:9` is right. `16:11,20:11` or `1:1,5:4` means receivers will show 4:3 or a squashed picture:
-set `"aspect_ratio": "16:9"` on the channel (or pick it on the Channels page). The
-playout corrects it while copying, with no re-encode. Setting it on every SD widescreen channel
-is harmless and keeps them right if an encoder changes.
+links: `https://<your site>/ts/<id>.ts`, playlist: `https://<your site>/ts/playlist.m3u`
 
-### 3.4 Audio tracks and codecs
+**without nginx**: viewers connect straight to port 5555. no https, no limits. in
+**Settings → HTTP**, set "Relay listens on" to `0.0.0.0` and Public base URL to
+`http://<server>:5555`, then in **Raw JSON** add `"nginx": false` under `"http"`.
 
-**Recommended (template default): all three tracks in one feed.**
+**geoblocking**: the **Access** tab picks the countries that can watch and the IPs that
+always can. it needs a bit of one-off nginx setup first, see "Geoblocking" in the README.
 
-```json
-"audio_tracks": ["mp2", "ac3", "aac"],
-"ac3_bitrate": "256k"
-```
+### 4.7 multiplexes (optional)
 
-Every channel then sends one TS, used for both SRT and HTTP, with:
+all your channels in one stream, like a real TV transponder. **Multiplexes → + Add a
+multiplex**: give it a name and tick the channels. it only runs while someone's watching.
+every channel in it needs the same Transport stream ID.
 
-| Order | Track | PID | Made by |
-|---|---|---|---|
-| 1 (default) | MP2 (MPEG-1 Layer II) 256k | `audio_pid` (id×10+1) | encoded, `http.audio_bitrate` |
-| 2 | AC-3 (Dolby Digital) stereo | `ac3_pid` (id×10+3) | encoded, `ac3_bitrate` |
-| 3 | AAC | `aac_pid` (id×10+4) | the source AAC, untouched |
+### 4.8 teletext (optional)
 
-* **MP2 comes first**, so set-top boxes and operators that take the first or
-  usual audio PID keep working unchanged. Viewers switch tracks with their
-  receiver's audio button; operators pick a PID.
-* **The tracks stay in sync.** One ffmpeg process makes all of them from the same
-  source timestamps (they line up within one audio frame, 21–32 ms, well under the
-  ~40 ms at which lip-sync errors become visible).
-* **Costs:** about +0.5 Mb/s per channel (fits the muxrates in 3.3), and slightly
-  *less* CPU than two separate feeds, because one tsp chain replaces two.
-* Change the order or drop tracks per channel with `"audio_tracks"` on the channel,
-  e.g. `["mp2", "aac"]`. Receivers list each track by language; many show the AC-3
-  one as "Dolby".
+see [TELETEXT.md](TELETEXT.md).
 
-**Without `audio_tracks`** (two separate feeds):
+### 4.9 when a stream drops (recommended)
 
-| Output | Audio | Why |
-|---|---|---|
-| **SRT** (operators) | source audio **copied** (AAC) | operators re-encode as they need, no quality loss |
-| **HTTP-TS** (STBs, players) | re-encoded, set by `http.audio_codec` | plain DVB set-top boxes often can't decode AAC |
+- **Backup sources** on each channel (see 4.2)
+- **Fault screen**: upload a short "technical issues" video or picture on the
+  **Fault screen** tab. it shows whenever a channel has no picture, so viewers and
+  operators stay connected. without one it's black and silent
+- **Alerts**: make a Telegram bot with @BotFather, then the **Alerts** tab finds your chat
+  id. you get a message when a channel goes off air, breaks, loses audio, goes silent, or
+  ends up on a backup or the fault screen
 
-`http.audio_codec` options (always 48 kHz stereo):
+### 4.10 go
 
-| Codec | Value | Bitrate | Use |
-|---|---|---|---|
-| MPEG-1 Layer II (MP2), best quality | `libtwolame` (default) | **256k** (192k–384k) | standard DVB audio, every receiver decodes it |
-| MP2, ffmpeg's own encoder | `mp2` | 256k | if libtwolame isn't available |
-| Dolby Digital (AC-3) | `ac3` | 192k–256k | receivers/operators that expect AC-3 |
-| AAC (no conversion benefit) | `aac` | 128k–192k | only if all clients are modern players |
-
-`http.audio_bitrate` and `http.audio_samplerate` (keep 48000) apply to all
-channels (also to the MP2 track above). Override per channel with
-`http_audio_codec` / `http_audio_bitrate`.
-
-### 3.5 HTTP-TS: direct or behind nginx
-
-**Direct** (template default, simplest): the relay listens on all interfaces.
-
-```json
-"http": { "nginx": false, "relay_address": "0.0.0.0", "relay_port": 5555,
-          "public_base_url": "http://<server>:5555", ... }
-```
-
-Viewer URL: `http://<server>:5555/udp/<http_mcast>`, e.g.
-`http://203.0.113.10:5555/udp/239.27.6.113:5000`. There is no TLS, no
-per-IP limit and no geo blocking.
-
-**Behind nginx** (public CDNs): TLS, geo/permission rule (`deny_if`) and a
-per-IP stream limit (`max_streams_per_ip`). Set `"nginx": true`,
-`"relay_address": "127.0.0.1"` and `public_base_url` to the https address. Add
-`include snippets/lulzycast-ts.conf;` to the HTTPS `server {}` block. Viewer URL:
-`https://<server>/ts/<key>.ts`.
-
-`lulzycastctl apply` writes an M3U of all channels to
-`/var/lib/lulzycast/playlist.m3u` (served at `/ts/playlist.m3u` in nginx mode).
-
-### 3.6 Multiplexes (optional)
-
-To offer all channels in one stream (an MPTS, as on a real DVB transponder), the
-easiest way is the **Multiplexes** tab of the settings web page: give it an id and a
-name, tick the channels, then Review & apply. Or on the command line:
-`sudo lulzycastctl add-mux example_hd --name "Example HD" --channels news,sport`.
-Group, port and `ts_id` are assigned for you. By hand, add to `channels.json`:
-
-```json
-"multiplexes": {
-  "example_hd": { "name": "Example HD", "channels": ["news", "sport"], "variant": "mp2",
-                  "ts_id": 1, "mcast": "239.27.9.1:5000", "control_port": 15900,
-                  "on_demand": true, "idle_stop_seconds": 60 }
-}
-```
-
-Members must all have the same `ts_id` as the multiplex. Each multiplex needs
-its own `mcast` group and `control_port`. `variant` is `mp2` (HTTP audio) or
-`aac` (SRT audio). With `on_demand` it only runs while someone watches.
-
-### 3.7 Teletext (optional)
-
-Set `teletext.enabled: true` and point `teletext.file` at a T42 file made in a
-teletext editor (e.g. wxTED). The shipped `teletext.t42` is only an example
-page: replace it. Set `teletext_guide_page` (e.g. 101) on a channel for an
-automatic daily programme page. Set `teletext.clock_timezone` (e.g.
-`Europe/London`) for the header clock.
-
-Teletext also gets a **7-day schedule** automatically: index on page 200, then
-210-216 for the first channel with a guide page, 220-226 for the second, and so on.
-Mention page 200 on your own front page (100) so viewers find it.
-
-Sources don't have to be SRT. A channel's `source` (and backups) can be RTSP, RTMP,
-UDP, an HLS `.m3u8` URL, a video file on the server or over HTTP (looped), a YouTube
-link (yt-dlp) or a Twitch/Dailymotion/... link (streamlink). See "Source types" in the
-README; YouTube usually needs a `cookies.txt`. The video is copied as it arrives.
-
-### 3.8 Backups, fault screen, alerts (recommended)
-
-* **Backup sources** per channel: `"backup_sources": ["srt://…", "/srv/loop/jazz.mp4"]`.
-  If the source stops, the channel switches to the first backup that answers
-  (a file loops from a random point) and back to the source as soon as it
-  returns. Backups should have the same resolution and frame rate as the source.
-* **Fault screen**: `"fault_screen": "/etc/lulzycast/fault.mp4"` (a short
-  video or a png/jpg). When a channel has no picture at all, the output keeps
-  running and shows this instead, so operators' players stay connected. Without
-  one: black with silence. It is converted once per channel format; no restart.
-* **Alerts**: create a Telegram bot with @BotFather and put
-  `TELEGRAM_TOKEN=…` and `TELEGRAM_CHAT_ID=…` in `/etc/lulzycast/alerts.conf`
-  (mode 600), or use the Alerts page (it finds the chat id for you). The monitor
-  checks every channel each minute: off air, stream errors, missing audio track,
-  silence, bitrate, backup or fault screen in use.
-
-### 3.9 Start
-
-```sh
-sudo lulzycastctl check     # validates IDs, PIDs, ports, groups
-sudo lulzycastctl apply     # starts/restarts what changed, stops what was removed
-lulzycastctl status
-```
+hit **Review & apply**. **Status** shows every channel coming up.
 
 ---
 
-## 4. Check it works
+## 5. check it works
+
+- **Status** tab: every channel running
+- open `https://<your site>/ts/playlist.m3u` in VLC
+- on a TV or set-top box, check the channel name and press the guide button
+
+for the nerdy check, on the server:
 
 ```sh
-lulzycastctl status                 # every channel "active"
-lulzycastctl probe news             # 5 s analysis of the HTTP variant
-lulzycastctl probe news srt         # same for the SRT variant
-journalctl -u lulzycast-ts@news -f  # live log of one channel
+lulzycastctl probe news          # 5 second check of the HTTP stream
+lulzycastctl probe news srt      # same for SRT
 ```
 
-In `probe`, check:
-* **Transport errors 0.**
-* **Bitrate = your muxrate** ("Estimated based on PCR's").
-* **Stuffing** at a healthy level (see 3.3).
-* Video resolution, **MP2 audio** (HTTP) or AAC (SRT).
-* **PAT, PMT, SDT, NIT, EIT, TDT/TOT** present.
-
-Then open the HTTP URL in VLC and press the EPG/info button on a set-top box.
+look for: **transport errors 0**, the bitrate matching what you set, healthy stuffing, and
+PAT, PMT, SDT, NIT, EIT and TDT all there.
 
 ---
 
-## 5. Giving a channel to an operator
+## 6. giving a channel to a TV operator
 
-All operators use the **shared SRT port**. Any number can connect at once, and
-each picks a channel by stream id:
+operators connect to the **shared SRT port** and pick a channel by name. any number can
+connect at once:
 
 ```
-srt://<server>:9500?mode=caller&latency=200&streamid=news        # the channel (all audio tracks with audio_tracks set)
-srt://<server>:9500?mode=caller&latency=200&streamid=news/mp2    # without audio_tracks: the MP2 feed (as HTTP-TS)
-srt://<server>:9500?mode=caller&latency=200&streamid=example_hd  # a multiplex
+srt://<server>:9500?mode=caller&latency=200&streamid=news          # a channel
+srt://<server>:9500?mode=caller&latency=200&streamid=example_hd    # a multiplex
 ```
 
-* **Latency:** 200 ms for the same region, 500–1000 ms intercontinental or on
-  lossy links (≥ 4 × round-trip time). The operator sets it on their side.
-* **Encryption:** set `srt_passphrase` on the channel (or `srt.passphrase` for
-  all), then give the operator `&passphrase=...`. Passphrases are per channel,
-  not per operator.
-* **Limits:** `srt.max_clients` (default 50). A full server rejects with
-  1402. An unknown stream id rejects with 1404.
-* `lulzycastctl clients` shows who is connected, with bitrate, RTT and losses.
-* Keep `srt.per_channel_ports: false` (the default here). The older
-  one-port-per-channel listeners take only one operator each and cost
-  2 processes per channel.
+- **latency**: 200 ms nearby, 500-1000 ms further away or on dodgy links
+- **encryption**: set a passphrase in **Settings → SRT** (or per channel). the operator
+  adds `&passphrase=...`
+- **who's connected**: `lulzycastctl clients` on the server
+- **limit**: 50 at once by default (**Settings → SRT → Max clients**)
 
-**Handoff sheet** to send the operator (fill in per channel):
+the operator will want the details. `lulzycastctl env <id>` on the server prints them all.
+a sheet to send them:
 
 ```
 Channel:            Example News
 SRT URL:            srt://<server>:9500?mode=caller&latency=200&streamid=news
-Passphrase:         (if set)  AES-128
-Transport:          MPEG-TS, CBR 10.5 Mb/s
-Video:              H.264 High 1920x1080 25p, ~8 Mb/s, PID 1010
-Audio (default):    MP2 256k 48 kHz stereo, PID 1011, language eng
-Audio 2:            AC-3 256k 48 kHz stereo, PID 1013, language eng
-Audio 3:            AAC-LC 48 kHz stereo (source), PID 1014, language eng
-PMT PID / Service:  1019 / service_id 101
+Passphrase:         (if set) AES-128
+Stream:             MPEG-TS, fixed 10.5 Mb/s
+Video:              H.264 1920x1080 25p, ~8 Mb/s, PID 1010
+Audio 1 (default):  MP2 256k 48 kHz stereo, PID 1011
+Audio 2:            AC-3 256k 48 kHz stereo, PID 1013
+Audio 3:            AAC 48 kHz stereo (original), PID 1014
+PMT PID / service:  1019 / 101
 TS ID / ONID / NID: 1 / 65281 / 65281
-SI included:        PAT, PMT, SDT, NIT, TDT/TOT, EIT p/f + 14-day schedule
-Teletext:           (if enabled) PID 1012, initial page 100
+Included:           PAT, PMT, SDT, NIT, time, TV guide (now/next + 14 days)
+Teletext:           (if on) PID 1012, starts on page 100
 ```
 
-`lulzycastctl env <key>` prints every one of these values for a channel.
+---
+
+## 7. day to day
+
+everything's in the settings page: add or change channels, see the status and logs,
+restart a channel, undo changes in **History**.
+
+a few things are command line only:
+
+| what | how |
+|---|---|
+| forgot the settings page password | `sudo lulzycastctl web-password` |
+| see what would restart before applying | `lulzycastctl plan` |
+| restart everything | `sudo lulzycastctl apply --restart` |
+| turn it all off | `sudo systemctl stop lulzycast.target` |
+| update | `git pull`, then `sudo ./install.sh` (your settings are kept) |
+
+restarting a channel takes it off air for 5-10 seconds, only that channel. a stream that
+drops does **not** take the channel off air: the picture freezes for a few seconds, then
+shows a backup or the fault screen until it comes back.
 
 ---
 
-## 6. Day-to-day
+## 8. when something's wrong
 
-| Task | Command |
-|---|---|
-| Anything below, in a browser | `http://<server>:8088/` |
-| Add a channel | `sudo lulzycastctl add ... && sudo lulzycastctl apply` |
-| Change settings | edit `channels.json`, `sudo lulzycastctl apply` (restarts only changed channels) |
-| See what apply would restart | `lulzycastctl plan` |
-| Forgot the page password | `sudo lulzycastctl web-password` |
-| Remove a channel | `sudo lulzycastctl remove <key> --apply` (or `"enabled": false`) |
-| Restart one channel | `sudo systemctl restart lulzycast-ts@<key>` |
-| Restart all | `sudo lulzycastctl apply --restart` |
-| Everything off | `sudo systemctl stop lulzycast.target` |
-| Upgrade | run the newer package's `install.sh` (config is kept) |
+| what you see | probably | fix |
+|---|---|---|
+| a channel keeps restarting | its stream isn't there | check the encoder is sending to MediaMTX. the channel's log is in **Status** |
+| picture breaks up on set-top boxes | bitrate too low | stuffing near 0 in `probe`: raise the output bitrate |
+| an HTTP viewer keeps buffering | their connection or player | nothing wrong your end if others are fine |
+| no sound on a set-top box | it can't play AAC | make sure MP2 is the first audio track |
+| TV guide empty | ids don't match | the channel's EPG channel id must match the one in your XMLTV file, and the guide needs future programmes |
+| now-playing stuck on an old song | the now-playing URL isn't answering | titles older than 30 minutes are ignored |
+| two channels mixed up on a TV | IDs clash with another network | change the network id (see 4.1) |
+| Review & apply complains | two channels share a number | it says which, fix that channel |
+| an operator gets error 1404 / 1402 | wrong channel name / server full | check the streamid, or raise Max clients |
 
-A channel restart means about 5–10 seconds off air for that channel only. A
-source that drops does **not** take the channel off air: the picture freezes for
-a few seconds, then shows a backup or the fault screen until the source returns.
-
----
-
-## 7. Troubleshooting
-
-| Symptom | Likely cause / fix |
-|---|---|
-| Channel keeps restarting | source missing: `journalctl -u lulzycast-ts@<key>`; check the encoder is publishing to MediaMTX (`journalctl -u mediamtx \| grep <path>`) |
-| Picture breaks up, STB timing errors | muxrate too low: probe shows stuffing near 0, raise `muxrate` |
-| HTTP viewer buffers / falls behind | their link or player: `journalctl -u lulzycast-udphttp \| grep 'TOO LARGE'` |
-| No audio on set-top box | it can't decode AAC: use the HTTP (MP2) URL or `/mp2` SRT variant |
-| EPG empty | `xmltv_id` doesn't match the XMLTV `channel=`, or the guide has no future programmes; check `epg_url` downloads |
-| Now-playing title stale | `nowplaying_url` unreachable; titles older than `nowplaying_fresh_seconds` (30 min) are ignored |
-| Two channels mixed up on a receiver | duplicate `service_id`/`ts_id`/ONID with another network: make them unique |
-| `lulzycastctl check` error | it names the clash (duplicate PID, port, group or service id); fix that channel |
-| Operator rejected 1404 / 1402 | wrong stream id / server full (`srt.max_clients`) |
-
-Never capture a stream to disk without a time limit
-(`tsp ... -P until --seconds 10`): a 10 Mb/s stream fills a disk quickly.
+never record a stream to disk without a time limit. a 10 Mb/s stream fills a disk fast.

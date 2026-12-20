@@ -14,12 +14,9 @@ and teletext, SRT outputs for operators, and HTTP-TS for set-top boxes and IPTV 
 - **Multiplexes:** channels can be combined into multiplexes, started on demand.
 - **Outputs:** SRT per channel or on one shared port, and an HTTP-TS relay behind nginx with
   per-IP limits and an M3U playlist (`http.m3u_group`).
-- **Teletext** (see TELETEXT.md):
-  - your own pages from a T42 file;
-  - generated pages: daily guide, 7-day schedule, recently played (NOW/NEW tags), weather
-    (EU capitals, MET Norway), Pop Quiz, now-playing subtitles;
-  - an optional block-graphics logo;
-  - timestamps unwrapped across 33-bit PTS wraps.
+- **Teletext** (see TELETEXT.md): your own pages from a T42 file, plus a TV guide page
+  per channel and a 7-day schedule, made from the EPG. Timestamps are unwrapped across
+  33-bit PTS wraps, and only the first page and subtitle pages are announced.
 - **Web settings page:**
   - channels, multiplexes, editable PIDs, source probe with scan type (25i/50p) and source PIDs;
   - audio gain and geoblocking (countries and IP whitelist, written to nginx);

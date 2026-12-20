@@ -13,11 +13,17 @@
   "nowplaying_fresh_seconds": 1800,
   "nowplaying_poll_seconds": 10,
   "nowplaying_duration_seconds": 240,
+  "audio_tracks": [
+    "mp2",
+    "ac3",
+    "aac"
+  ],
+  "ac3_bitrate": "256k",
   "srt": {
     "enabled": true,
     "latency_ms": 200,
     "passphrase": "",
-    "per_channel_ports": true,
+    "per_channel_ports": false,
     "shared_port": 9500,
     "max_clients": 50
   },
@@ -29,40 +35,14 @@
     "audio_bitrate": "256k",
     "audio_samplerate": 48000,
     "max_streams_per_ip": 4,
-    "deny_if": "$viewer_route != yes"
+    "deny_if": ""
   },
   "teletext": {
     "enabled": true,
     "file": "/etc/lulzycast/teletext.t42",
     "language": "eng",
     "clock_timezone": "Europe/London",
-    "clock": true,
-    "recently_played": {
-      "enabled": true,
-      "offset": 10,
-      "channels": [
-        "music",
-        "rock",
-        "chill"
-      ]
-    },
-    "subtitles": {
-      "enabled": true,
-      "page": 888
-    }
-  },
-  "weather": {
-    "enabled": true,
-    "map_page": 400,
-    "list_page": 401,
-    "poll_seconds": 1800
-  },
-  "quiz": {
-    "enabled": true,
-    "page": 700,
-    "questions": 10,
-    "title": "Pop Quiz",
-    "file": "/etc/lulzycast/quiz.json"
+    "clock": true
   },
   "filler_timeout_ms": 3000,
   "channels": {

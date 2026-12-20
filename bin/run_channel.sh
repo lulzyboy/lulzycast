@@ -453,9 +453,7 @@ while true; do
     [[ -n "$TT_TZ" ]] && TT_ARGS+=(--timezone "$TT_TZ")
     [[ "$TT_CLOCK" == 1 ]] || TT_ARGS+=(--no-clock)
     # pages from the T42 file, then the daily guide pages rendered by epg_generator.py
-    # + this channel's own pages (now-playing subtitles), written by epg_generator.py
-    /usr/bin/python3 "$BIN_DIR/teletext.py" "$TT_FILE" "${RUNTIME_DIR}/teletext_guide.t42" \
-      "${RUNTIME_DIR}/${CH}_teletext.t42" "${TT_ARGS[@]}" &
+    /usr/bin/python3 "$BIN_DIR/teletext.py" "$TT_FILE" "${RUNTIME_DIR}/teletext_guide.t42" "${TT_ARGS[@]}" &
     ITER_PIDS+=($!)
     TT_INPUT=(-thread_queue_size 1024 -probesize 65536 -analyzeduration 500000 -f mpegts -i "file:$TT_FIFO")
   fi

@@ -5,10 +5,8 @@ dist/
 *.tar.gz
 __pycache__/
 *.pyc
-# never commit a real config, keys or local teletext/logo files
+# never commit a real config or keys
 /channels.json
 *.key
 *.crt
 *.pem
-teletext_logo.json
-home_page.txt

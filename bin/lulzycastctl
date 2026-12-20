@@ -594,10 +594,8 @@ def playout_global(cfg):
     return {k: cfg.get(k) for k in ("runtime_dir", "network_id", "original_network_id", "ts_id",
                                     "service_provider")} | {k: cfg[k] for k in GAIN_KEYS if k in cfg} | {
         "srt": {k: v for k, v in cfg["srt"].items() if k not in ("shared_port", "max_clients", "per_channel_ports")},
-        # header/schedule/recently_played/subtitles are only used by epg_generator.py
-        # (it writes the pages; teletext.py reloads them live): changing them restarts nothing
-        "teletext": {k: v for k, v in cfg["teletext"].items()
-                     if k not in ("header", "schedule", "recently_played", "subtitles")},
+        # header/schedule are only used by epg_generator.py: changing them restarts nothing
+        "teletext": {k: v for k, v in cfg["teletext"].items() if k not in ("header", "schedule")},
         "http": {k: h[k] for k in ("enabled", "audio_codec", "audio_bitrate", "audio_samplerate")},
     }
 

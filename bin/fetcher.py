@@ -15,7 +15,6 @@ channels.json is re-read every cycle: no restart needed after edits.
 """
 
 import json
-import threading
 import os
 import sys
 import time
@@ -68,27 +67,8 @@ def atomic_write(path, data):
     return True
 
 
-def weather_job(cfg):
-    """Weather for the teletext pages (channels.json "weather"): every capital from MET
-    Norway, written to weather.file. Runs in its own thread: a slow or unreachable API
-    must never delay the now-playing titles."""
-    import lulzycast_weather as vw
-    w = cfg.get("weather", {})
-    path = w.get("file", vw.WEATHER_FILE)
-    try:
-        d = vw.fetch_all(w.get("user_agent", vw.DEFAULT_UA), previous=vw.load(path), log=log)
-        if d["fetched"] == 0:
-            log("weather: no city answered; keeping the previous data")
-            return
-        atomic_write(path, json.dumps(d, indent=1).encode())
-    except Exception as e:
-        log(f"weather: {e}")
-
-
 def main():
     next_np = 0.0
-    next_weather = 0.0
-    weather_thread = None
     epg_due = {}  # (url, path) -> next fetch (monotonic)
     feed_status, last_written = {}, None
     errors = {}  # url -> last error (log once per error change)
@@ -101,12 +81,6 @@ def main():
             time.sleep(10)
             continue
         now = time.monotonic()
-
-        if cfg.get("weather", {}).get("enabled") and now >= next_weather \
-                and not (weather_thread and weather_thread.is_alive()):
-            next_weather = now + max(600.0, float(cfg["weather"].get("poll_seconds", 1800)))
-            weather_thread = threading.Thread(target=weather_job, args=(cfg,), daemon=True)
-            weather_thread.start()
 
         if now >= next_np:
             next_np = now + float(cfg.get("nowplaying_poll_seconds", 10))

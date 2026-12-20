@@ -1,103 +1,67 @@
 # Teletext
 
-Each channel can carry a teletext service: your own pages, plus pages that Lulzycast
-writes and keeps up to date (TV guide, recently played, weather, quiz, now-playing
-subtitles). Viewers press TEXT on the remote and enter a page number.
+every channel can carry teletext, the old-school kind you get by pressing TEXT on the
+remote. you make the pages, lulzycast broadcasts them.
 
-## Your own pages: `/etc/lulzycast/teletext.t42`
+## turning it on
 
-On first install, `install.sh` copies `config/teletext.example.t42` to
-`/etc/lulzycast/teletext.t42`. That file holds the home page, **100**. It's an example:
-a title bar with your `network_name`, a short greeting and an index of the other pages.
-After the first install it belongs to you, and upgrades never overwrite it. The channels
-re-read it within a second of a change, with no restart.
+in the settings page:
 
-The file is plain T42: 42-byte teletext packets, one per row, one page after another.
-It can hold more than one page (any of 100-899). Keep clear of the page numbers that
-Lulzycast generates (see the table below).
+- **Settings → Teletext**: tick "Teletext on". set the clock time zone, and the name
+  shown at the top of every page if you want something other than your network name
+- **Channels → (a channel) → Teletext**: turn it off for any channel that shouldn't have it
 
-### Option 1: rebuild page 100 from your config (easiest)
+then hit **Review & apply**. turning teletext on or off restarts the channels it affects.
 
-```sh
-sudo /opt/lulzycast/bin/make_home_page.py
-```
+## the example page
 
-This writes `/etc/lulzycast/teletext.t42` with:
+lulzycast comes with one example page, **100**. it says it's an example and lists the TV
+guide pages. replace it with your own.
 
-- **Your logo** at the top, if `/etc/lulzycast/teletext_logo.json` exists (see below).
-  Otherwise a title bar with `teletext.header` or `network_name`.
-- **Your greeting** from `/etc/lulzycast/home_page.txt`, if it exists: up to 12 lines of
-  up to 40 characters. Otherwise a short default. Or pass `--text myfile.txt`.
-- **An index** built from channels.json: every channel with a `teletext_guide_page`,
-  then whichever of the TV guide, recently played, weather, quiz and subtitles is
-  switched on. The coloured keys go to the first four of those.
+## making your own pages
 
-Run it again after changing channels, page numbers, the logo or the greeting.
-It overwrites the file, so copy it first if you've edited it by hand.
+1. get a teletext editor that saves **.t42** files. wxTED (Windows) is a popular one, and
+   there are others
+2. design your pages. start with **100**, that's the page TVs open first. you can make as
+   many as you like, anything from 100 to 899
+3. save them all into one .t42 file
+4. upload it to the server as `/etc/lulzycast/teletext.t42`, replacing the example. for
+   example from your PC:
+   `scp mypages.t42 root@your-server:/etc/lulzycast/teletext.t42`
 
-### Option 2: design pages in a teletext editor
+that's it. the channels notice the new file within a couple of seconds and start sending
+it. no restart, nothing to apply.
 
-Any teletext editor that saves raw T42 (42-byte packets) will do. Put the page(s) in
-`/etc/lulzycast/teletext.t42`, set the magazine and page in each header packet to the
-number you want, and keep the coloured-key links (packet X/27) if you use them.
-Teletext Level 1 is supported: colours, block graphics, double height, flash,
-conceal and boxes.
+the settings page can't upload the file, so you'll need scp, WinSCP, FileZilla (SFTP)
+or similar.
 
-## Logo: `/etc/lulzycast/teletext_logo.json` (optional)
+### good to know
 
-```json
-{
-  "name": "Example",
-  "small": [
-    "##..##.#####.##....##.....####.",
-    "##..##.##....##....##....##..##",
-    "######.####..##....##....##..##",
-    "######.####..##....##....##..##",
-    "##..##.##....##....##....##..##",
-    "##..##.#####.#####.#####..####."
-  ],
-  "big": ["15 rows like the ones above, all the same length, up to 76 characters"],
-  "big_caption": "TELEVISION"
-}
-```
+- **the first page in the file** is the one TVs open when you press TEXT, so put 100 first
+- **coloured buttons**: most editors let you link the red, green, yellow and blue buttons to
+  pages (it's called Fastext, or "X/27 links"). use them, people love them
+- **subtitles**: a page saved with the "subtitle" flag shows up under the Subtitles button
+  on TVs instead of as a normal page
+- **graphics**: colours, block graphics, double height, flashing text and hidden "reveal"
+  text all work (that's Teletext Level 1)
+- **different pages on one channel**: set **Channels → (a channel) → Own teletext pages
+  file** to another .t42 file, and that channel sends that one instead of the main one
+- **too many pages** makes people wait. pages go round one after another, so a few dozen
+  is fine and hundreds gets slow
 
-- `#` is a lit pixel and `.` is an unlit one, in teletext block-graphic pixels.
-  Each character cell is 2 pixels wide and 3 tall. The pixels are slightly wider than
-  they are tall, so draw letters a little narrower than they look on paper.
-- **`small`:** 6 rows (2 text rows), up to 60 wide. It goes in the blue title bar of every
-  generated page, with the title beside it. Without `small`, title bars use a plain
-  double-height title instead.
-- **`big` and `big_caption`:** 15 rows (5 text rows), up to 76 wide. They go on page 100
-  (`make_home_page.py`), with the caption spaced out underneath.
-- **`name`:** your station name, dropped from the front of channel names in the title bar, since the logo
-  already shows it. With `"name": "Example"`, "Example Rock" shows as ROCK.
+## pages lulzycast makes for you
 
-The generated pages pick up changes to this file by themselves. Re-run
-`make_home_page.py` for page 100.
+these come from your TV guide, so leave their page numbers free:
 
-## Pages Lulzycast generates
+- **TV guide per channel**: today's programmes, on the page you set in
+  **Channels → (a channel) → Teletext guide page** (e.g. 101, 102, 103...)
+- **7-day schedule**: an index on **200**, then a page per channel per day after it
+  (210-216 for the first channel, 220-226 for the second...). change the page or switch it
+  off in **Settings → Teletext**
 
-| Pages | What | Switch on in channels.json |
-|---|---|---|
-| each channel's `teletext_guide_page` (e.g. 101) | today's programmes for that channel | `"teletext_guide_page": 101` on the channel |
-| 200, 210-266 | 7-day schedule: index and one page per channel per day | `teletext.schedule` (on by default; `page`) |
-| guide page + 10 (e.g. 111) | recently played: the last songs, NOW and NEW tags | `teletext.recently_played` (`offset`, `channels`) |
-| 400, 401, 402 | weather map, capitals now, 5-day forecast (EU capitals, MET Norway data) | `weather` (`map_page`, `list_page`) |
-| 700-730 | Pop Quiz: intro, 10 questions, right/wrong answer pages | `quiz` (`page`, `questions`, `title`, `file`) |
-| 888 | now playing as teletext subtitles, per channel | `teletext.subtitles` (`page`) |
+both update by themselves when the guide changes.
 
-All of them come from the example config, `config/channels.json.example`. The guide
-pages are rebuilt every 30 seconds and when the EPG or now-playing changes. The channels
-pick them up live.
+## checking it works
 
-### Quiz questions: `/etc/lulzycast/quiz.json`
-
-On first install this is a copy of `config/quiz.example.json` (3 sample questions).
-Add your own in the same format:
-
-```json
-{"q": "Which instrument has 88 keys?", "answer": "Piano", "wrong": ["Organ", "Accordion", "Harp"]}
-```
-
-Each day the quiz picks a new set (up to `quiz.questions`, default 10) and shuffles the
-answers. Keep questions under 150 characters and answers under 34.
+- `lulzycastctl status` on the server shows how many teletext pages each channel is sending
+- open a channel in VLC and pick a teletext page, or use a TV or set-top box and press TEXT

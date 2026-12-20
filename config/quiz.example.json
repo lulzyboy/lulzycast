@@ -1,8 +1,0 @@
-{
-  "_about": "Pop Quiz questions for teletext. 'answer' is the right one; 'wrong' are three wrong ones. The pages pick a new set every day (up to quiz.questions, default 10) and shuffle the answers. Keep questions under 150 characters and answers under 34. Copy to /etc/lulzycast/quiz.json and add your own.",
-  "questions": [
-    {"q": "How many strings does a standard guitar have?", "answer": "Six", "wrong": ["Four", "Five", "Eight"]},
-    {"q": "Which instrument has 88 keys?", "answer": "Piano", "wrong": ["Organ", "Accordion", "Harp"]},
-    {"q": "How many beats are in a bar of 4/4 time?", "answer": "Four", "wrong": ["Two", "Three", "Eight"]}
-  ]
-}
