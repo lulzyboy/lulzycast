@@ -33,7 +33,9 @@ CHANNELS = os.environ.get("LULZYCAST_CONFIG", "/etc/lulzycast/channels.json")
 CONFIG = os.environ.get("LULZYCAST_TUNERS", os.path.join(os.path.dirname(CHANNELS), "tuners.json"))
 GROUP_BASE = "239.27.8."
 DEFAULT_OUTPUT = "srt://127.0.0.1:8890?streamid=publish:{name}"
-TYPES = ("satip", "hdhomerun", "url")
+TYPES = ("satip", "hdhomerun", "hdhomerun_legacy", "url")
+BIN = os.path.dirname(os.path.realpath(__file__))
+BISS_RE = re.compile(r"^([0-9a-f]{12}|[0-9a-f]{16})$")
 STATE_DIR = os.environ.get("LULZYCAST_STATE", "/var/lib/lulzycast")
 EPG_EVERY = 15 * 60        # read the guide off each running tuner this often (seconds)
 EPG_BORROW_EVERY = 60 * 60 # a guide-only tuner borrows a free tuner on the box this often
@@ -126,8 +128,15 @@ def check(cfg):
         ty = t.get("type")
         if ty not in TYPES:
             raise ConfigError(f"{tid}: type must be one of {', '.join(TYPES)}")
-        if ty in ("satip", "hdhomerun") and not t.get("host"):
+        if ty in ("satip", "hdhomerun", "hdhomerun_legacy") and not t.get("host"):
             raise ConfigError(f"{tid}: host (the box's IP address) is missing")
+        if ty == "hdhomerun_legacy":
+            if not re.fullmatch(r"[A-Za-z0-9.:-]{1,64}", str(t["host"])):
+                raise ConfigError(f"{tid}: host must be the box's IP address or device id")
+            if not re.fullmatch(r"\d{6,10}|[a-z0-9]+:\d{6,10}", str(t.get("channel", "")).strip()):
+                raise ConfigError(f"{tid}: channel must be the frequency in Hz, e.g. 474000000 (or e.g. auto:474000000)")
+            if str(t.get("tuner", "auto")) != "auto" and not re.fullmatch(r"[0-7]", str(t.get("tuner"))):
+                raise ConfigError(f"{tid}: tuner must be auto or a number 0-7")
         if ty == "satip" and not (t.get("tuning") or {}).get("freq"):
             raise ConfigError(f"{tid}: tuning.freq is missing")
         if ty == "hdhomerun" and not str(t.get("channel", "")).strip():
@@ -153,6 +162,8 @@ def check(cfg):
             name = s.get("name", "")
             if not NAME_RE.match(name):
                 raise ConfigError(f"{tid}/{sid}: name '{name}' must be lowercase letters, digits, - and _")
+            if s.get("biss") is not None and not BISS_RE.match(biss_key(s)):
+                raise ConfigError(f"{tid}/{sid}: BISS key must be 12 or 16 hex digits (BISS-1)")
             if s.get("enabled", True):
                 if name in names:
                     raise ConfigError(f"{tid}/{sid}: name '{name}' is already used by {names[name]}")
@@ -171,6 +182,8 @@ def check(cfg):
 
 def tuner_url(t):
     ty = t["type"]
+    if ty == "hdhomerun_legacy":
+        return f"hdhomerun://{t['host']}/tuner{t.get('tuner', 'auto')}/{str(t['channel']).strip()}"
     if ty == "satip":
         q = dict(t.get("tuning") or {})
         q.setdefault("pids", "all")
@@ -186,6 +199,10 @@ def tuner_url(t):
 
 def input_args(t):
     """tsp input plugin for a tuner: the raw multiplex, as it arrives."""
+    if t["type"] == "hdhomerun_legacy":
+        # older HDHomeRuns (no HTTP streaming): tuned and read with hdhomerun_config
+        return ["-I", "fork", shlex.join([sys.executable, os.path.join(BIN, "hdhr_legacy.py"), "stream", str(t["host"]),
+                                          str(t["channel"]).strip(), str(t.get("tuner", "auto"))])]
     url = tuner_url(t)
     if url.startswith(("satip://", "rtsp://")):
         if url.startswith("rtsp://"):
@@ -222,11 +239,36 @@ def mcast_in(group):
     return ["-I", "ip", "--local-address", "127.0.0.1", "--reuse-port", "--buffer-size", "4194304", group]
 
 
-def service_cmd(t, sid, name, template):
+def biss_key(s):
+    return re.sub(r"[\s:-]", "", str(s.get("biss") or "")).lower()
+
+
+def biss_file(tid, sid, key):
+    """The BISS key in a private file for tsp (--cw-file), not on the command line where
+    any local user could read it. The name changes with the key, so a new key restarts
+    the channel."""
+    if len(key) == 12:      # BISS-1 as usually given: the checksum bytes are added
+        b = bytes.fromhex(key)
+        key = (b[:3] + bytes([sum(b[:3]) & 255]) + b[3:] + bytes([sum(b[3:]) & 255])).hex()
+    d = os.path.join(runtime_dir(), "biss")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    path = os.path.join(d, f"{tid}_{sid}_{hashlib.sha256((tid + sid + key).encode()).hexdigest()[:10]}.cw")
+    if not os.path.exists(path):
+        fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(key + "\n")
+        os.replace(path + ".tmp", path)
+    return path
+
+
+def service_cmd(t, sid, name, template, tid=""):
     # zap: keep this service only (video, all audio, subtitles, teletext, its EIT),
-    # with PAT/SDT rewritten to match
+    # with PAT/SDT rewritten to match; descrambler: BISS-1 (DVB-CSA, one fixed key)
+    s = (t.get("services") or {}).get(str(sid), {})
+    key = biss_key(s)
+    biss = ["-P", "descrambler", str(sid), "--cw-file", biss_file(tid, str(sid), key)] if key else []
     return ["tsp", *LIVE, "--buffer-size-mb", "4", *mcast_in(t["mcast"]),
-            "-P", "zap", str(sid), "--eit", *output_args(template, name)]
+            "-P", "zap", str(sid), "--eit", *biss, *output_args(template, name)]
 
 
 def wanted(cfg):
@@ -241,7 +283,16 @@ def wanted(cfg):
             continue                              # no channel ticked: leave the tuner free
         out[f"tuner:{tid}"] = tuner_cmd(t)
         for sid, s in svcs.items():
-            out[f"svc:{tid}:{sid}"] = service_cmd(t, sid, s["name"], template)
+            out[f"svc:{tid}:{sid}"] = service_cmd(t, sid, s["name"], template, tid)
+    # old BISS key files (key changed or channel gone)
+    used = {a for argv in out.values() for a in argv if a.endswith(".cw")}
+    d = os.path.join(runtime_dir(), "biss")
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if os.path.join(d, f) not in used:
+            try:
+                os.unlink(os.path.join(d, f))
+            except OSError:
+                pass
     return out
 
 

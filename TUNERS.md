@@ -11,12 +11,15 @@ the ones you want.
 
 ## what you need
 
-- a **SAT>IP box** (satellite, or the DVB-T/C ones), or an **HDHomeRun** (DVB-T/T2/C)
+- a **SAT>IP box** (satellite, or the DVB-T/C ones), or an **HDHomeRun** (DVB-T/T2/C).
+  older HDHomeRuns (like the HDHR3 "Dual") work too, they just need one extra package,
+  see below
 - the lulzycast server on the same network as it. it pulls the whole multiplex, so that's
   30 to 60 Mb/s per tuner. fine on a home network, not over the internet
 - MediaMTX on the same server (or tell it where yours is, see below)
-- channels that aren't **scrambled**. there's no decoder card support, so pay TV won't play.
-  the scan tells you which ones are scrambled
+- channels that aren't **scrambled**, or feeds scrambled with **BISS** that you've got the
+  key for (see below). there's no decoder card support, so pay TV won't play. the scan
+  tells you which ones are scrambled
 
 ## setting one up
 
@@ -30,6 +33,11 @@ everything's in the settings page, **Tuners** tab.
    - **SAT>IP, DVB-T/C**: frequency in MHz (e.g. 474), bandwidth (DVB-T, usually 8) or symbol
      rate and modulation (DVB-C, ask your cable company or look in your TV's channel list)
    - **HDHomeRun**: the frequency in Hz (e.g. 474000000 for 474 MHz)
+   - **HDHomeRun (older)**: for boxes that can't stream over the web (if
+     `http://<box>/discover.json` gives you "404 not found", it's one of these). the box's
+     address or device id (`hdhomerun_config discover` tells you), the frequency in Hz,
+     and which tuner (leave it on "any free one"). it needs `hdhomerun_config` on the
+     lulzycast server: `sudo apt install hdhomerun-config`
    - **Other (URL)**: any address that gives you the whole multiplex as raw MPEG-TS
 3. hit **Scan**. after about 10 seconds you get the list of channels on that multiplex, with
    their video and audio
@@ -37,6 +45,22 @@ everything's in the settings page, **Tuners** tab.
    it if you like). it has to be unique
 5. hit **Save**. within a few seconds the tuner tunes and the channels start going into
    MediaMTX
+
+### BISS (scrambled feeds you've got a key for)
+
+lots of feeds on satellite (news, sport, events) are scrambled with BISS, and whoever's
+feed it is gives the key to the people allowed to take it. if you've got one:
+
+1. **Scan** the tuner. the channel shows **scrambled**, with a box for the key under it
+2. type the key in: 12 hex digits (e.g. `A1B2C3D4E5F6`), or the 16-digit version.
+   spaces are fine
+3. tick the channel and **Save**
+
+it then comes out unscrambled like any other channel. if the picture's still garbage, the
+key's wrong (or it's changed: feeds often get a new key per event). this is BISS-1 (one
+fixed key). BISS-E (the key plus an ID) and pay TV cards aren't supported.
+
+the keys are kept in tuners.json (only root can read it) and never put on a command line.
 
 you can tick and untick channels whenever. only the ones you changed start or stop, the
 rest carry on. untick every channel on a tuner and it lets go of the tuner on the box.
@@ -171,6 +195,14 @@ folder.
   titles from PIDs 0x30-0x37 and summaries from 0x40-0x47, plus EIT for now/next.
   start times are 17 bits from the table's midnight, wrapping below zero for programmes
   that began the day before
+- **BISS**: `"biss": "<12 or 16 hex digits>"` on a service. after the zap, tsp's
+  `descrambler` plugin descrambles it (DVB-CSA2, fixed control word from a 0600 file in
+  `/run/lulzycast-ts/biss/`, with the BISS checksum bytes added for 12-digit keys)
+- **HDHomeRun (older)**: `"type": "hdhomerun_legacy"`, `"host"`, `"channel"` (Hz, or
+  hdhomerun_config's own `auto:474000000`), `"tuner"` (`auto` or a number).
+  `bin/hdhr_legacy.py` picks a free tuner (channel and target both `none`), tunes it,
+  waits for a lock, runs `hdhomerun_config <box> save /tunerN -` into tsp, and sets the
+  channel back to `none` when it stops
 - **freesat** reads standard EIT tables on Freesat's PIDs 3002/3003 (plus 0x12). the
   Huffman-compressed text decodes to UTF-8
 - `"epg_from": "<tuner>"`: the source tuner also reads the guide for those tuners'

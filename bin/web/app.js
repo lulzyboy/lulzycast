@@ -625,6 +625,11 @@ function pageTuners() {
       if (t.type === "hdhomerun") return [
         lab("Box address", inp(t, "host", "192.168.1.60")),
         lab("Frequency (Hz)", inp(t, "channel", "474000000"), "The multiplex's frequency, e.g. 474000000 for 474 MHz.")];
+      if (t.type === "hdhomerun_legacy") return [
+        lab("Box address or device id", inp(t, "host", "192.168.1.60 or 1010ABCD")),
+        lab("Frequency (Hz)", inp(t, "channel", "474000000"), "The multiplex's frequency, e.g. 474000000 for 474 MHz."),
+        lab("Tuner", sel(t, "tuner", [["auto", "any free one"], ["0", "tuner 0"], ["1", "tuner 1"], ["2", "tuner 2"], ["3", "tuner 3"]], "auto"),
+          "Needs hdhomerun_config on this server: apt install hdhomerun-config")];
       if (t.type === "url") return [lab("URL", inp(t, "url", "http://…  or  satip://…/?freq=…"), "Any address that gives a whole multiplex as raw MPEG-TS.")];
       t.tuning = t.tuning || {};
       const tu = t.tuning; const sys = tu.msys || "dvbs2";
@@ -663,10 +668,16 @@ function pageTuners() {
           if (s.name && !e.cfg.title) e.cfg.title = s.name;
           e.cfg.enabled = ev.target.checked; touch(); } });
         const run = sst[e.sid];
+        // BISS-1: one fixed key per channel, for feeds that give you one
+        const biss = (s.scrambled || (e.cfg && e.cfg.biss)) ? h("input", { type: "text", value: (e.cfg && e.cfg.biss) || "", placeholder: "BISS key (12 or 16 hex)",
+          spellcheck: "false", autocomplete: "off", style: "width:12em;display:block;margin-top:4px", class: "mono",
+          oninput: (ev) => { const v = ev.target.value.trim();
+            if (!e.cfg) e.cfg = t.services[e.sid] = { name: name.value.trim() || s.suggested_name || ("service_" + e.sid), enabled: false, ...(s.name ? { title: s.name } : {}) };
+            if (v) e.cfg.biss = v; else delete e.cfg.biss; touch(); } }) : null;
         const audio = s.audio ? s.audio.join(", ") : "";
         const a0 = (s.audio && s.audio[0] || "").split(" ")[0];
         return h("tr", {},
-          h("td", {}, cb), h("td", { class: "mono" }, e.sid), h("td", {}, s.name || "", s.scrambled ? h("span", { class: "badge bad", title: "encrypted: needs a decoder card, won't play" }, " scrambled") : null),
+          h("td", {}, cb), h("td", { class: "mono" }, e.sid), h("td", {}, s.name || "", s.scrambled ? h("span", { class: "badge bad", title: "encrypted: plays only if it's BISS and you have the key" }, " scrambled") : null, biss),
           h("td", {}, (s.video || []).join("/")), h("td", {}, audio),
           h("td", {}, name),
           h("td", {}, run ? h("span", { class: "badge " + (run.running ? "ok" : "bad") }, run.running ? "sending" : "stopped") : ""),
@@ -698,7 +709,7 @@ function pageTuners() {
         h("h3", {}, tid, " ", ts ? h("span", { class: "badge " + (ts.running ? "ok" : "") }, ts.running ? "tuned" : "idle") : null,
           ts && ts.restarts ? h("span", { class: "muted" }, ` ${ts.restarts} restarts`) : null),
         h("div", { class: "grid" },
-          lab("Type", sel(t, "type", [["satip", "SAT>IP box"], ["hdhomerun", "HDHomeRun"], ["url", "Other (URL)"]], "satip")),
+          lab("Type", sel(t, "type", [["satip", "SAT>IP box"], ["hdhomerun", "HDHomeRun"], ["hdhomerun_legacy", "HDHomeRun (older, e.g. HDHR3)"], ["url", "Other (URL)"]], "satip")),
           ...tuningFields(t),
           lab("TV guide", sel(t, "epg", [["dvb", "standard (Freeview, most satellite, cable)"], ["sky_uk", "Sky UK 7-day (28.2°E)"],
             ["freesat", "Freesat 7-day (28.2°E)"], ["off", "off"]], "dvb"), guideNote(tid, t, ts)),

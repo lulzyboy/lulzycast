@@ -8,6 +8,11 @@
 - Reads standard DVB EIT, including Freeview HD/Freesat compressed text, and Sky UK's
   OpenTV 7-day guide (`"epg": "sky_uk"`). The decoding tables are downloaded at install
   from tvheadend (GPL, pinned version), not shipped in this repo.
+- **BISS:** scrambled feeds you've got a BISS-1 key for: type the key next to the channel in
+  the Tuners tab and it comes out descrambled (TSDuck descrambler, key kept in a private
+  file, never on a command line).
+- **Older HDHomeRuns** (e.g. HDHR3, no HTTP streaming) as a tuner type, driven with
+  `hdhomerun_config` (package hdhomerun-config); picks a free tuner and releases it after.
 - **Freesat 7-day guide** (`"epg": "freesat"`, PIDs 3002/3003).
 - **Guide tuners:** "Guide from another tuner" (`epg_from`). On 28.2°E the week-long guides
   are on one transponder each (Sky: 11778V, Freesat: 11426H); a guide tuner with no
