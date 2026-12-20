@@ -92,15 +92,15 @@ fingerprints() {
   echo "mux=$(fp "$B/run_mux.sh" "$U/lulzycast-mux@.service")"
   echo "muxd=$(fp "$B/muxd.py" "$U/lulzycast-muxd.service")"
   echo "monitor=$(fp "$B/monitor.py" "$U/lulzycast-monitor.service")"
-  echo "tuners=$(fp "$B/tuners.py" "$U/lulzycast-tuners.service")"
-  echo "web=$(fp "$B/webui.py" "$B/tuners.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
+  echo "tuners=$(fp "$B/tuners.py" "$B/dvb_epg.py" "$U/lulzycast-tuners.service")"
+  echo "web=$(fp "$B/webui.py" "$B/tuners.py" "$B/dvb_epg.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
 }
 declare -A before after
 while IFS='=' read -r k v; do before[$k]="$v"; done < <(fingerprints)
 install -d -m 755 "$PREFIX/bin" "$ETC" /var/lib/lulzycast /etc/nginx/snippets
 install -m 755 "$SRC"/bin/run_channel.sh "$SRC"/bin/run_srt.sh "$SRC"/bin/run_udphttp.sh "$SRC"/bin/run_mux.sh \
                "$SRC"/bin/epg_generator.py "$SRC"/bin/fetcher.py "$SRC"/bin/teletext.py "$SRC"/bin/srt_server.py \
-               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py "$SRC"/bin/tuners.py \
+               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py "$SRC"/bin/tuners.py "$SRC"/bin/dvb_epg.py \
                "$SRC"/bin/lulzycastctl "$PREFIX/bin/"
 install -d -m 755 "$PREFIX/bin/web"
 install -m 644 "$SRC"/bin/web/index.html "$SRC"/bin/web/app.js "$SRC"/bin/web/app.css "$PREFIX/bin/web/"
@@ -110,6 +110,17 @@ install -m 644 "$SRC/config/channels.json.example" "$ETC/channels.json.example"
 # Teletext page(s): installed once, then yours to edit (re-read live, no restart needed)
 [[ -f "$ETC/teletext.t42" ]] || install -m 644 "$SRC/config/teletext.example.t42" "$ETC/teletext.t42"
 ln -sf "$PREFIX/bin/lulzycastctl" /usr/local/bin/lulzycastctl
+
+# Decoding tables for compressed TV guide text off tuners (Freeview HD, Sky's 7-day guide).
+# Not part of lulzycast: downloaded from tvheadend (GPL), pinned to one version.
+EPG_TABLES="$PREFIX/share/epg"
+if ! grep -qs "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import dvb_epg; print(dvb_epg.TVH)' "$SRC/bin")" "$EPG_TABLES/SOURCE.txt"; then
+  if python3 -B "$SRC/bin/dvb_epg.py" fetch-tables "$EPG_TABLES" >/dev/null 2>&1; then
+    echo "TV guide decoding tables: downloaded"
+  else
+    echo "TV guide decoding tables: download failed (Freeview HD / Sky 7-day guides need them; re-run install.sh later)"
+  fi
+fi
 
 # UdpServer (multicast -> HTTP relay): prebuilt binary if it runs here, else build.
 tmpbin="$(mktemp)"

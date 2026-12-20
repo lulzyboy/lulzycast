@@ -105,7 +105,8 @@ def main():
             jobs[cfg["epg_url"]] = cfg["epg_xml"]
         for c in cfg.get("channels", {}).values():
             u = c.get("epg_url")
-            if u and c.get("enabled", True) and u not in jobs:
+            # tuner://<id>: the guide read off a tuner, written by lulzycast-tuners itself
+            if u and c.get("enabled", True) and u not in jobs and not u.startswith("tuner://"):
                 jobs[u] = epg_cache_path(cfg, u)
         poll = float(cfg.get("epg_poll_seconds", 3600))
         for url, path in jobs.items():

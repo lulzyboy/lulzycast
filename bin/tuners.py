@@ -24,13 +24,25 @@ Each tuner reads its multiplex once and sends it to a loopback multicast group
 "output", with {name} replaced by the channel's name. Changes to the file are picked
 up within a few seconds: only the tuners and channels that changed restart.
 """
-import argparse, json, os, re, shlex, signal, subprocess, sys, tempfile, time, urllib.parse
+import argparse, datetime, hashlib, json, os, re, shlex, signal, subprocess, sys, tempfile, time, urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import dvb_epg  # noqa: E402
 
 CHANNELS = os.environ.get("LULZYCAST_CONFIG", "/etc/lulzycast/channels.json")
 CONFIG = os.environ.get("LULZYCAST_TUNERS", os.path.join(os.path.dirname(CHANNELS), "tuners.json"))
 GROUP_BASE = "239.27.8."
 DEFAULT_OUTPUT = "srt://127.0.0.1:8890?streamid=publish:{name}"
 TYPES = ("satip", "hdhomerun", "url")
+STATE_DIR = os.environ.get("LULZYCAST_STATE", "/var/lib/lulzycast")
+EPG_EVERY = 15 * 60        # read the guide off each tuner this often (seconds)
+# Guide modes: what to capture, and for how long (enough for the whole guide to go round
+# once). "dvb" is standard EIT; the others are OpenTV providers in dvb_epg.OPENTV, read
+# together with EIT (now/next from EIT wins over the OpenTV copy).
+EPG_SECONDS = {"dvb": 150, **{k: 240 for k in dvb_epg.OPENTV}}
+EPG_PIDS = {"dvb": [0x12],
+            **{k: [dvb_epg.BAT_PID, 0x12, *p["titles"], *p["summaries"]] for k, p in dvb_epg.OPENTV.items()}}
+EPG_MODES = ("dvb", *dvb_epg.OPENTV, "off")
 LIVE = ["--realtime", "--initial-input-packets", "100"]   # live input: start at once, no big initial load
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -54,12 +66,24 @@ def load(path=CONFIG):
         return {"output": DEFAULT_OUTPUT, "tuners": {}}
 
 
-def runtime_dir():
+def channels_cfg():
     try:
         with open(CHANNELS, encoding="utf-8") as f:
-            return json.load(f).get("runtime_dir", "/run/lulzycast-ts")
+            return json.load(f)
     except (OSError, ValueError):
-        return "/run/lulzycast-ts"
+        return {}
+
+
+def runtime_dir():
+    return channels_cfg().get("runtime_dir", "/run/lulzycast-ts")
+
+
+def epg_path(tid):
+    """Where tuner `tid`'s guide goes: the cache slot of the guide URL tuner://<tid>, so a
+    channel with "epg_url": "tuner://<tid>" reads it like any other guide (same as
+    epg_cache_path() in fetcher.py)."""
+    d = channels_cfg().get("epg_cache_dir", "/var/lib/lulzycast/epg")
+    return os.path.join(d, hashlib.sha1(f"tuner://{tid}".encode()).hexdigest()[:16] + ".xml")
 
 
 def groups(cfg):
@@ -106,6 +130,8 @@ def check(cfg):
             raise ConfigError(f"{tid}: channel is missing (e.g. 474000000, the frequency in Hz)")
         if ty == "url" and not str(t.get("url", "")).startswith(("http://", "https://", "satip://", "rtsp://")):
             raise ConfigError(f"{tid}: url must start with http://, https://, satip:// or rtsp://")
+        if t.get("epg", "dvb") not in EPG_MODES:
+            raise ConfigError(f"{tid}: epg must be one of {', '.join(EPG_MODES)}")
         if t.get("mcast") and not re.fullmatch(r"239\.27\.8\.\d{1,3}:5000", t["mcast"]):
             raise ConfigError(f"{tid}: mcast must be 239.27.8.N:5000")
         for sid, s in (t.get("services") or {}).items():
@@ -254,8 +280,117 @@ class Proc:
                 "restarts": self.restarts}
 
 
+class Guide:
+    """Reads the TV guide off one running tuner every EPG_EVERY seconds (a short tsp
+    capture of the guide PIDs), keeps what it has learnt in STATE_DIR/tuner_epg/<id>.json
+    and writes XMLTV for the ticked channels to epg_path(<id>)."""
+
+    def __init__(self, tid):
+        self.tid = tid
+        self.p = None
+        self.cap = None
+        self.next = time.time() + 15          # let the tuner settle first
+        self.status = {}
+
+    def state_path(self):
+        return os.path.join(STATE_DIR, "tuner_epg", f"{self.tid}.json")
+
+    def stop(self):
+        if self.p and self.p.poll() is None:
+            self.p.terminate()
+            try:
+                self.p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+        self.p = None
+        if self.cap:
+            try:
+                os.unlink(self.cap)
+            except OSError:
+                pass
+            self.cap = None
+
+    def tick(self, now, t, running):
+        if not running or t.get("epg", "dvb") == "off":
+            if self.p:
+                self.stop()
+            self.next = max(self.next, now + 15)
+            return
+        if self.p:
+            if self.p.poll() is None:
+                return
+            try:
+                self.finish(t, now)
+            except Exception as exc:          # a bad capture must never stop the tuners
+                log(f"tuners: {self.tid}: reading the guide failed: {exc}")
+                self.status = {"at": int(now), "error": str(exc)[:200]}
+                self.next = now + 300
+            self.stop()
+        elif now >= self.next:
+            fd, self.cap = tempfile.mkstemp(prefix=f"lulzycast-epg-{self.tid}-", suffix=".ts")
+            os.close(fd)
+            mode = t.get("epg", "dvb")
+            pids = [str(p) for p in EPG_PIDS[mode]]
+            cmd = ["tsp", *LIVE, *mcast_in(t["mcast"]), "-P", "filter", *[a for p in pids for a in ("--pid", p)],
+                   "-P", "until", "--seconds", str(EPG_SECONDS[mode]), "-O", "file", self.cap]
+            self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def finish(self, t, now):
+        mode = t.get("epg", "dvb")
+        svcs = {sid: s for sid, s in (t.get("services") or {}).items() if s.get("enabled", True)}
+        want = {int(s) for s in svcs}
+        tables = dvb_epg.load_tables()
+        found, sched, actual = dvb_epg.read_eit(self.cap, want)
+        otv, otv_err = {}, None
+        if mode in dvb_epg.OPENTV:
+            try:
+                otv, _ = dvb_epg.read_opentv(self.cap, mode, want)
+            except OSError:
+                otv_err = f"the {dvb_epg.OPENTV[mode]['name']} decoding tables aren't installed: re-run install.sh"
+        utc = datetime.datetime.now(datetime.timezone.utc)
+        try:
+            with open(self.state_path(), encoding="utf-8") as f:
+                state = {k: dvb_epg.from_json(v) for k, v in json.load(f).items()}
+        except (OSError, ValueError, KeyError):
+            state = {}
+        counts, chans = {}, []
+        for sid, s in sorted(svcs.items(), key=lambda x: int(x[0])):
+            new = dvb_epg.for_service(found, actual, int(sid))
+            if otv.get(int(sid)):
+                new = dvb_epg.merge(otv[int(sid)], new, utc)     # EIT now/next over OpenTV
+            state[sid] = dvb_epg.merge(state.get(sid, []), new, utc)
+            counts[sid] = len(state[sid])
+            chans.append((s["name"], s.get("title") or s["name"], state[sid]))
+        state = {k: v for k, v in state.items() if k in svcs}
+        os.makedirs(os.path.dirname(self.state_path()), exist_ok=True)
+        with open(self.state_path() + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({k: dvb_epg.to_json(v) for k, v in state.items()}, f, ensure_ascii=False)
+        os.replace(self.state_path() + ".tmp", self.state_path())
+        out = epg_path(self.tid)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out + ".tmp", "w", encoding="utf-8") as f:
+            f.write(dvb_epg.xmltv(chans))
+        os.replace(out + ".tmp", out)
+        got = sum(len(v) for v in found.values()) + sum(len(v) for v in otv.values())
+        self.status = {"at": int(now), "events": counts,
+                       "schedule": bool(otv) or any(k[2] in want for k in sched),
+                       "heard": got}
+        if otv_err:
+            self.status["error"] = otv_err
+        elif not got:
+            self.status["error"] = ("nothing for the ticked channels in the guide data here" if sched or actual
+                                    else "no guide data on this multiplex (yet)")
+        elif not tables:
+            self.status["note"] = "decoding tables not installed: compressed text (e.g. Freeview HD) is left out"
+        self.next = now + (EPG_EVERY if got else 300)
+        log(f"tuners: {self.tid}: guide read, {got} events heard, " +
+            ", ".join(f"{svcs[k]['name']} {n}" for k, n in counts.items()))
+
+
 def run_service():
     procs = {}
+    guides = {}
     mtime = None
     cfg = {}
     status_path = os.path.join(runtime_dir(), "tuners_status.json")
@@ -285,10 +420,17 @@ def run_service():
         now = time.time()
         for p in procs.values():
             p.tick(now)
+        for tid in set(guides) - set(cfg.get("tuners", {})):
+            guides.pop(tid).stop()
+        for tid, t in cfg.get("tuners", {}).items():
+            tp = procs.get(f"tuner:{tid}")
+            up = bool(tp and tp.p and tp.p.poll() is None and tp.since and now - tp.since > 10)
+            guides.setdefault(tid, Guide(tid)).tick(now, t, up)
         st = {"updated": int(now), "tuners": {}}
         for tid, t in cfg.get("tuners", {}).items():
             tp = procs.get(f"tuner:{tid}")
             st["tuners"][tid] = {"mcast": t.get("mcast"), "url": tuner_url(t),
+                                 "epg": guides[tid].status if tid in guides else {},
                                  **(tp.state() if tp else {"running": False, "since": None, "restarts": 0}),
                                  "services": {sid: (procs[f"svc:{tid}:{sid}"].state() if f"svc:{tid}:{sid}" in procs
                                                     else {"running": False, "since": None, "restarts": 0})
@@ -306,6 +448,8 @@ def run_service():
         time.sleep(2)
     for p in procs.values():
         p.stop()
+    for g in guides.values():
+        g.stop()
 
 
 # ------------------------------------------------------------------ scan
@@ -353,6 +497,17 @@ def scan(t, seconds=8, running=None):
     return {"bitrate": a.get("ts", {}).get("bitrate", 0), "services": out}
 
 
+def tuner_live(tid):
+    """Is the service running this tuner right now? (Its status file is rewritten every
+    2 s; an old one, e.g. left from before a stop, doesn't count.)"""
+    try:
+        with open(os.path.join(runtime_dir(), "tuners_status.json")) as f:
+            st = json.load(f)
+        return time.time() - st.get("updated", 0) < 15 and bool(st["tuners"].get(tid, {}).get("running"))
+    except (OSError, ValueError, KeyError, AttributeError):
+        return False
+
+
 def suggest_name(name, sid):
     n = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40]
     return n or f"service_{sid}"
@@ -369,6 +524,10 @@ def main():
     s.add_argument("--spec", help="tuner as JSON, for one that isn't saved yet")
     s.add_argument("--seconds", type=int, default=8)
     s.add_argument("--json", action="store_true")
+    g = sub.add_parser("capture-guide", help="save a tuner's guide data to a file, to check or send in")
+    g.add_argument("tuner")
+    g.add_argument("--seconds", type=int, default=300)
+    g.add_argument("-o", "--output", default=None)
     c = sub.add_parser("check")
     c.add_argument("--config", default=CONFIG)
     a = ap.parse_args()
@@ -376,6 +535,25 @@ def main():
     if a.cmd == "run":
         run_service()
         return 0
+    if a.cmd == "capture-guide":
+        cfg = check(load())
+        if a.tuner not in cfg.get("tuners", {}):
+            print(f"no tuner '{a.tuner}' in {CONFIG}", file=sys.stderr)
+            return 1
+        t = cfg["tuners"][a.tuner]
+        out = a.output or f"guide-{a.tuner}-{time.strftime('%Y%m%d-%H%M')}.ts"
+        running = tuner_live(a.tuner)
+        # PSI/SI (PAT, NIT, SDT/BAT, EIT, TDT), plus the PIDs other guide systems use:
+        # 0x30-0x37 and 0x40-0x47 (OpenTV titles/summaries), 3002/3003 (Freesat)
+        pids = [0, 0x10, 0x11, 0x12, 0x14, *range(0x30, 0x38), *range(0x40, 0x48), 3002, 3003]
+        src = mcast_in(t["mcast"]) if running else input_args(t)
+        print(f"capturing {a.seconds} s of guide data from {a.tuner} into {out}...", file=sys.stderr)
+        r = subprocess.run(["tsp", *LIVE, *src, "-P", "filter", *[x for p in pids for x in ("--pid", str(p))],
+                            "-P", "until", "--seconds", str(a.seconds), "-O", "file", out],
+                           timeout=a.seconds + 60)
+        size = os.path.getsize(out) if os.path.exists(out) else 0
+        print(f"{out}: {size / 1e6:.1f} MB", file=sys.stderr)
+        return 0 if r.returncode == 0 and size else 1
     if a.cmd == "check":
         try:
             check(load(a.config))
@@ -395,12 +573,8 @@ def main():
             print(f"no tuner '{a.tuner}' in {CONFIG}", file=sys.stderr)
             return 1
         t = cfg["tuners"][a.tuner]
-        try:
-            with open(os.path.join(runtime_dir(), "tuners_status.json")) as f:
-                if json.load(f)["tuners"].get(a.tuner, {}).get("running"):
-                    running = t["mcast"]
-        except (OSError, ValueError, KeyError):
-            pass
+        if tuner_live(a.tuner):
+            running = t["mcast"]
     try:
         res = scan(t, a.seconds, running)
     except (RuntimeError, ValueError) as exc:

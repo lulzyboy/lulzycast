@@ -570,4 +570,7 @@ sudo systemctl daemon-reload && sudo nginx -t && sudo systemctl reload nginx
 ## Licence
 
 MIT: see `LICENSE`. The relay in `udpserver/` is by Rajko Stojadinovic, also MIT
-(`udpserver/LICENSE`). TSDuck, downloaded by the installer, is BSD-2-Clause.
+(`udpserver/LICENSE`). TSDuck, downloaded by the installer, is BSD-2-Clause. The TV
+guide decoding tables the installer downloads into `/opt/lulzycast/share/epg` (for
+Freeview HD and Sky guides off tuners) are from tvheadend, GPL-3.0; they're data files
+read at run time and aren't part of this repo.

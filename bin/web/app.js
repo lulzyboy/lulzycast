@@ -440,7 +440,7 @@ function channelCard(k, c) {
       field(c, "ac3_gain_db", "AC-3 level (dB)", { type: "db", placeholder: "global (" + (draft.ac3_gain_db ?? 0) + ")",
         hint: "AAC is copied untouched, so it has no level here: this sets MP2/AC-3 relative to it. Changing a level restarts the channel." }),
       field(c, "epg_url", "EPG source for this channel (XMLTV URL)", { optional: true, wide: true, placeholder: "empty = the global EPG (Settings)",
-        hint: "Another XMLTV feed (plain or .gz), e.g. for a channel from a different provider. The EPG channel id below is looked up in it. Changing it restarts nothing." }),
+        hint: "Another XMLTV feed (plain or .gz), e.g. for a channel from a different provider, or tuner://<tuner> for the guide off a tuner (Tuners tab). The EPG channel id below is looked up in it. Changing it restarts nothing." }),
       field(c, "xmltv_id", "EPG channel id (XMLTV)", { optional: true, hint: "The channel=\"…\" id in the XMLTV file." }),
       field(c, "teletext", "Teletext", { type: "select",
         options: [["", "as the global setting (" + ((draft.teletext || {}).enabled ? "on" : "off") + ")"], ["true", "on"], ["false", "off"]],
@@ -650,6 +650,7 @@ function pageTuners() {
       }
       if (!rows.size) return h("p", { class: "muted" }, "No channels yet. Press Scan to see what's on this multiplex.");
       const sst = (st[tid] && st[tid].services) || {};
+      const gs = (st[tid] && st[tid].epg) || {};
       const body = [...rows.values()].sort((a, b) => a.sid - b.sid).map((e) => {
         const s = e.scan || {};
         const on = !!(e.cfg && e.cfg.enabled !== false);
@@ -657,6 +658,7 @@ function pageTuners() {
           oninput: (ev) => { if (e.cfg) { e.cfg.name = ev.target.value.trim(); touch(); } } });
         const cb = h("input", { type: "checkbox", checked: on, onchange: (ev) => {
           if (!e.cfg) { e.cfg = t.services[e.sid] = { name: name.value.trim() || s.suggested_name || ("service_" + e.sid), enabled: true }; }
+          if (s.name && !e.cfg.title) e.cfg.title = s.name;
           e.cfg.enabled = ev.target.checked; touch(); } });
         const run = sst[e.sid];
         const audio = s.audio ? s.audio.join(", ") : "";
@@ -666,8 +668,11 @@ function pageTuners() {
           h("td", {}, (s.video || []).join("/")), h("td", {}, audio),
           h("td", {}, name),
           h("td", {}, run ? h("span", { class: "badge " + (run.running ? "ok" : "bad") }, run.running ? "sending" : "stopped") : ""),
-          h("td", { class: "muted", style: "font-size:12px" }, on && e.cfg && e.cfg.name ? `srt://${outHost()}:8890?streamid=read:${e.cfg.name}&mode=caller` +
-            (a0 && a0 !== "aac" ? ` · Source audio: ${a0}` : "") : ""));
+          h("td", { class: "muted", style: "font-size:12px" }, on && e.cfg && e.cfg.name ? [
+            h("div", {}, `srt://${outHost()}:8890?streamid=read:${e.cfg.name}&mode=caller`),
+            a0 && a0 !== "aac" ? h("div", {}, `Source audio: ${a0}`) : null,
+            t.epg !== "off" ? h("div", {}, `EPG source: tuner://${tid}, EPG channel id: ${e.cfg.name}` +
+              (gs.events && gs.events[e.sid] !== undefined ? ` (${gs.events[e.sid]} programmes)` : "")) : null] : ""));
       });
       return h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On"), h("th", {}, "ID"), h("th", {}, "Channel"), h("th", {}, "Video"), h("th", {}, "Audio"),
         h("th", {}, "Stream name"), h("th", {}, ""), h("th", {}, "Use as a channel's source"))), h("tbody", {}, ...body));
@@ -693,6 +698,9 @@ function pageTuners() {
         h("div", { class: "grid" },
           lab("Type", sel(t, "type", [["satip", "SAT>IP box"], ["hdhomerun", "HDHomeRun"], ["url", "Other (URL)"]], "satip")),
           ...tuningFields(t),
+          lab("TV guide", sel(t, "epg", [["dvb", "standard (Freeview, most satellite, cable)"], ["sky_uk", "Sky UK 7-day (28.2°E)"], ["off", "off"]], "dvb"),
+            ts && ts.epg && ts.epg.at ? `last read ${new Date(ts.epg.at * 1000).toLocaleTimeString()}` +
+              (ts.epg.error ? `: ${ts.epg.error}` : ts.epg.schedule ? ", full schedule" : ", now/next only") : "read every 15 minutes while the tuner's on"),
           lab("On", h("input", { type: "checkbox", checked: t.enabled !== false, onchange: (e) => { t.enabled = e.target.checked; touch(); } }))),
         h("div", { class: "row", style: "margin:8px 0" }, scanBtn, scanOut,
           sc ? h("span", { class: "muted" }, ` ${sc.services.length} channels, ${(sc.bitrate / 1e6).toFixed(1)} Mb/s`) : null,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- **TV guide off the tuner:** while a tuner runs its DVB EIT is read every 15 minutes and
+  written as XMLTV; a channel uses it with `"epg_url": "tuner://<tuner>"`.
+  `tuners.py capture-guide` saves a sample.
+- Reads standard DVB EIT, including Freeview HD/Freesat compressed text, and Sky UK's
+  OpenTV 7-day guide (`"epg": "sky_uk"`). The decoding tables are downloaded at install
+  from tvheadend (GPL, pinned version), not shipped in this repo.
+
 ## 1.1.0
 
 - **Tuners (SAT>IP and HDHomeRun):** a new Tuners tab and `lulzycast-tuners` service. One

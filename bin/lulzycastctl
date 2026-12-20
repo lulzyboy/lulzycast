@@ -182,8 +182,8 @@ def validate(cfg):
                 mt = re.match(r"^(\d+)k$", str(c[key]))
                 if not mt or not lo <= int(mt.group(1)) <= hi:
                     raise ConfigError(f"{ch}: {key} must be like \"192k\", {lo}k-{hi}k (got '{c[key]}')")
-        if c.get("epg_url") and not re.match(r"^https?://\S+$", c["epg_url"]):
-            raise ConfigError(f"{ch}: epg_url must be an http(s):// XMLTV URL (got '{c['epg_url']}')")
+        if c.get("epg_url") and not re.match(r"^(https?://\S+|tuner://[a-z0-9][a-z0-9_-]{0,31})$", c["epg_url"]):
+            raise ConfigError(f"{ch}: epg_url must be an http(s):// XMLTV URL or tuner://<tuner> (got '{c['epg_url']}')")
         ar = c.get("aspect_ratio", cfg.get("aspect_ratio", ""))
         if ar and ar not in ("16:9", "4:3"):
             raise ConfigError(f"{ch}: aspect_ratio is \"16:9\", \"4:3\" or \"\" (keep the source's), got '{ar}'")

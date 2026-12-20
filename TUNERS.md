@@ -61,6 +61,35 @@ the video is still copied as it is, so it's whatever the broadcaster sends: ofte
 SD and H.264 for HD on satellite. set the channel's bitrate to fit (the **Test** button tells
 you what it's sending).
 
+## the TV guide off the tuner
+
+the channels on a multiplex come with their own TV guide, and lulzycast reads it while the
+tuner's on (every 15 minutes). to use it on a channel, in **Channels**:
+
+- **EPG source**: `tuner://<the tuner's name>`, e.g. `tuner://bbc_mux`
+- **EPG channel id**: the channel's stream name, e.g. `bbc_one_hd`
+
+the Tuners tab shows both next to each ticked channel, plus how many programmes it's got.
+the guide then shows up on the channel like any other: on the receiver's EPG and on the
+teletext guide pages.
+
+pick which guide in the tuner's **TV guide** setting:
+
+- **standard**: the normal DVB guide. Freeview (8 days), most satellite channels and
+  cable. some only send now/next, some a week or more
+- **Sky UK 7-day (28.2°E)**: Sky's own guide, the full 7 days with descriptions, plus
+  the standard now/next on top. use it on tuners on Sky transponders. not every
+  transponder carries Sky's guide data: if the Tuners tab says nothing came through, try
+  the tuner on another Sky transponder
+- **off**
+
+the first read is about 15 seconds after the tuner starts, and takes 2 to 4 minutes.
+
+Freeview HD and Sky squash their guide text, and the tables to unsquash it come from
+another project (tvheadend, GPL licence), so they're not in lulzycast itself. install.sh
+downloads them onto your server. if that failed (no internet at the time) the Tuners tab
+says so, just run install.sh again.
+
 ## where the channels go
 
 by default they go to MediaMTX on the same server, `srt://127.0.0.1:8890?streamid=publish:{name}`.
@@ -106,7 +135,25 @@ from the command line:
 ```sh
 python3 /opt/lulzycast/bin/tuners.py scan astra_11494h     # list the channels on a tuner
 python3 /opt/lulzycast/bin/tuners.py check                  # check tuners.json
+python3 /opt/lulzycast/bin/tuners.py capture-guide bbc_mux  # save 5 minutes of its guide data to a file
+python3 /opt/lulzycast/bin/dvb_epg.py guide-bbc_mux-*.ts    # what's in it (add --provider sky_uk for Sky's)
 ```
+
+the guide: each tuner's is kept in `/var/lib/lulzycast/tuner_epg/<tuner>.json` (so it
+survives restarts) and written as XMLTV where `tuner://<tuner>` points, in the EPG cache
+folder.
+
+- **standard** reads DVB EIT (PID 0x12, present/following and schedule, actual and other):
+  every DVB character table, Huffman-compressed text (EN 300 468 encodings 1 and 2, as on
+  Freeview HD and Freesat), short and extended descriptions, genre and age rating
+- **sky_uk** reads OpenTV: the channel map from the BAT (PID 0x11, descriptor 0xB1),
+  titles from PIDs 0x30-0x37 and summaries from 0x40-0x47, plus EIT for now/next
+- the decoding tables are in `/opt/lulzycast/share/epg` (`dvb_epg.py fetch-tables <dir>`
+  downloads them, `SOURCE.txt` says from where)
+- more OpenTV providers (Sky Italia, Sky NZ, ...) are an entry in `OPENTV` in
+  `dvb_epg.py` plus their tables; other systems would be another reader next to it
+
+`"epg": "dvb"`, `"sky_uk"` or `"off"` on a tuner in tuners.json.
 
 a scan of a tuner that's already running reads what's already coming in, so it doesn't
 take a second tuner on the box.
