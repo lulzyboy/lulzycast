@@ -1,5 +1,82 @@
 # Lulzycast
 
+turns your live streams into proper TV channels. the kind a set-top box, DVBViewer,
+VLC, tvheadend or a TV operator can pick up with a channel name, a TV guide and
+teletext, same as real telly.
+
+## tl;dr
+
+### what it does
+
+- you've already got streams going into MediaMTX (or anything that does SRT or RTSP)
+- lulzycast turns each one into a proper broadcast channel. it doesn't re-encode the
+  video so it barely uses any CPU, a small VPS runs 10+ channels fine
+- you get:
+  - **SRT feeds** for TV operators
+  - **an HTTP link per channel** for set-top boxes, VLC, tvheadend etc, plus an m3u playlist
+  - **a TV guide (EPG)** from your XMLTV file, plus the current song as "now playing" if you've got that
+  - **teletext**, the old-school kind. guide pages, recently played, weather, a pop quiz, your own logo
+  - **a technical issues screen** that kicks in by itself if a stream drops
+  - **a settings page** in your browser so you're not editing config files by hand
+- if something falls over it restarts itself, and it can ping you on Telegram
+
+### what you need
+
+- Debian 13 or Ubuntu 24/25, 64-bit, and root
+- your streams already in MediaMTX (H.264 video + AAC audio)
+- nginx with https, if you want the HTTP links (you probably do)
+
+### install
+
+```sh
+git clone https://github.com/lulzyboy/lulzycast.git
+cd lulzycast
+sudo ./install.sh
+```
+
+then:
+
+1. open `/etc/lulzycast/channels.json` and put your channels in. the example has 3, copy one
+   for each channel you've got. at the very least change each `source` to your stream and
+   `http.public_base_url` to your site
+2. add this line inside the https `server { }` bit of your nginx site:
+   `include snippets/lulzycast-ts.conf;`
+3. `sudo lulzycastctl apply` starts everything
+4. `lulzycastctl status` shows if it's all running
+
+your channels are then at `https://your-site/ts/<channel>.ts` and the playlist's at
+`https://your-site/ts/playlist.m3u`. chuck that in VLC and you're watching.
+
+### the settings page
+
+set a password with `sudo lulzycastctl web-password`, then go to `http://<server>:8088`
+from your home network. don't open it to the internet, use a VPN if you're out.
+
+### updating
+
+```sh
+cd lulzycast
+git pull
+sudo ./install.sh
+```
+
+your config stays as it is. if the program files changed the channels restart, which is
+a few seconds of blip.
+
+### teletext
+
+see [TELETEXT.md](TELETEXT.md) for how to make your own home page, add your logo, and turn
+on the weather, quiz and the rest.
+
+---
+
+## the nerdy stuff
+
+everything below is the full reference: how it works inside, every setting, and the
+operator and multiplex details.
+
+### How it fits together
+
 Broadcast-grade MPEG-TS for each channel, built next to an existing MediaMTX
 HLS CDN (which it does not touch):
 
@@ -56,8 +133,8 @@ MediaMTX rtsp://127.0.0.1:8554/<ch>_stream
 ## Install (Debian 13 or Ubuntu 24/25, amd64)
 
 ```sh
-tar xzf lulzycast-<version>.tar.gz
-cd lulzycast-<version>
+git clone https://github.com/lulzyboy/lulzycast.git    # or unpack a release tarball
+cd lulzycast
 sudo ./install.sh                         # installs deps + files, creates /etc/lulzycast/channels.json
 sudoedit /etc/lulzycast/channels.json   # set http.public_base_url, check source + deny_if
 ```
