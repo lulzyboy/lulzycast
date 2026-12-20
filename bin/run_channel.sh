@@ -143,7 +143,11 @@ build_out() {  # <k> <with teletext 0|1>
         ac3) acodec+=(-c:a:$i ac3 -b:a:$i "$AC3_BITRATE" -ar:a:$i "$HTTP_ASAMPLERATE" -ac:a:$i 2)
              f="$(gain_af "$AC3_GAIN_DB")"; [[ -n "$f" ]] && acodec+=(-filter:a:$i "$f")
              apids+=("$AC3_PID") ;;
-        aac) acodec+=(-c:a:$i copy -copyinkf:a:$i)   # source AAC untouched, see -copyinkf below
+        aac) if [[ "${SOURCE_AUDIO:-aac}" == aac ]]; then
+               acodec+=(-c:a:$i copy -copyinkf:a:$i)   # source AAC untouched, see -copyinkf below
+             else   # e.g. a TV channel from a tuner (MP2 / AC-3): make the AAC track
+               acodec+=(-c:a:$i aac -b:a:$i 192k -ar:a:$i "$HTTP_ASAMPLERATE" -ac:a:$i 2)
+             fi
              apids+=("$AAC_PID") ;;
         *) echo "lulzycast-ts@${CH}: unknown audio track '$t'" >&2; exit 1 ;;
       esac

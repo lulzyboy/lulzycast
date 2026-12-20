@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- **Tuners (SAT>IP and HDHomeRun):** a new Tuners tab and `lulzycast-tuners` service. One
+  tuner takes a whole multiplex, and the channels you tick are split out (`tsp -P zap`) and
+  pushed to MediaMTX over SRT, each as its own stream. Scan lists the channels with their
+  codecs and whether they're scrambled. Changes apply live: only changed channels restart.
+  See TUNERS.md.
+- **Source audio** per channel (`source_audio`): for non-AAC sources (MP2/AC-3 from TV) the
+  AAC track is encoded instead of copied.
+
 ## 1.0.0
 
 First public release of Lulzycast: MPEG-TS playout with DVB service information, EPG

@@ -190,6 +190,9 @@ by default every channel carries three audio tracks:
 people switch with the audio button on their remote. they stay in sync. it costs about
 0.5 Mb/s a channel, which the bitrates above already allow for.
 
+channels from a SAT>IP box or HDHomeRun usually have MP2 or AC-3 audio, not AAC. on those,
+set the channel's **Source audio** to match, and the AAC track gets made from it.
+
 in **Settings → Audio defaults** you can change the tracks, the bitrates, and the volume of
 the MP2 and AC-3 tracks (e.g. -3 dB if they're louder than you want). each channel can
 override them.
@@ -219,11 +222,17 @@ all your channels in one stream, like a real TV transponder. **Multiplexes → +
 multiplex**: give it a name and tick the channels. it only runs while someone's watching.
 every channel in it needs the same Transport stream ID.
 
-### 4.8 teletext (optional)
+### 4.8 tuners (optional)
+
+got a SAT>IP box or an HDHomeRun? the **Tuners** tab takes a whole multiplex off it and
+splits the channels out into MediaMTX, then you add them as channels like any other
+stream. all in [TUNERS.md](TUNERS.md).
+
+### 4.9 teletext (optional)
 
 see [TELETEXT.md](TELETEXT.md).
 
-### 4.9 when a stream drops (recommended)
+### 4.10 when a stream drops (recommended)
 
 - **Backup sources** on each channel (see 4.2)
 - **Fault screen**: upload a short "technical issues" video or picture on the
@@ -233,7 +242,7 @@ see [TELETEXT.md](TELETEXT.md).
   id. you get a message when a channel goes off air, breaks, loses audio, goes silent, or
   ends up on a backup or the fault screen
 
-### 4.10 go
+### 4.11 go
 
 hit **Review & apply**. **Status** shows every channel coming up.
 

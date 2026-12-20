@@ -1,0 +1,140 @@
+# Tuners (SAT>IP and HDHomeRun)
+
+got a SAT>IP box or an HDHomeRun on your network? lulzycast can tune a whole multiplex on
+it and split the channels out, each one as its own stream into MediaMTX. then you use them
+like any other stream.
+
+why bother: a tuner picks up a whole multiplex (a satellite transponder, or one DVB-T/C
+frequency) anyway, and that's usually 5 to 20 channels. normally you'd waste a tuner per
+channel. this way one tuner gives you every channel on that multiplex, and you just tick
+the ones you want.
+
+## what you need
+
+- a **SAT>IP box** (satellite, or the DVB-T/C ones), or an **HDHomeRun** (DVB-T/T2/C)
+- the lulzycast server on the same network as it. it pulls the whole multiplex, so that's
+  30 to 60 Mb/s per tuner. fine on a home network, not over the internet
+- MediaMTX on the same server (or tell it where yours is, see below)
+- channels that aren't **scrambled**. there's no decoder card support, so pay TV won't play.
+  the scan tells you which ones are scrambled
+
+## setting one up
+
+everything's in the settings page, **Tuners** tab.
+
+1. **Add a tuner**: give it a name like `astra_11494h` or `bbc_mux`. one tuner = one multiplex
+2. pick the **Type** and fill in the box's address and the multiplex's details:
+   - **SAT>IP, satellite**: frequency in MHz (e.g. 11494), polarisation, symbol rate (e.g. 22000),
+     DVB-S or DVB-S2. "Satellite input" is which dish the box should use, usually 1.
+     look the transponder up on a site like lyngsat or kingofsat
+   - **SAT>IP, DVB-T/C**: frequency in MHz (e.g. 474), bandwidth (DVB-T, usually 8) or symbol
+     rate and modulation (DVB-C, ask your cable company or look in your TV's channel list)
+   - **HDHomeRun**: the frequency in Hz (e.g. 474000000 for 474 MHz)
+   - **Other (URL)**: any address that gives you the whole multiplex as raw MPEG-TS
+3. hit **Scan**. after about 10 seconds you get the list of channels on that multiplex, with
+   their video and audio
+4. tick the channels you want. each gets a **stream name** (made from the channel name, change
+   it if you like). it has to be unique
+5. hit **Save**. within a few seconds the tuner tunes and the channels start going into
+   MediaMTX
+
+you can tick and untick channels whenever. only the ones you changed start or stop, the
+rest carry on. untick every channel on a tuner and it lets go of the tuner on the box.
+
+## using them as channels
+
+next to every ticked channel is the address to use, something like:
+
+```
+srt://127.0.0.1:8890?streamid=read:one_hd&mode=caller
+```
+
+go to **Channels → + Add a channel** and put that in as the **Source**, same as any
+other stream.
+
+one thing: TV channels usually have **MP2 or AC-3** audio, not AAC like your encoders. the
+Tuners tab shows which (e.g. "Source audio: mp2"). set the channel's **Source audio**
+to match. then lulzycast makes the AAC track instead of copying it. if you
+forget, the AAC track won't play.
+
+the video is still copied as it is, so it's whatever the broadcaster sends: often MPEG-2 for
+SD and H.264 for HD on satellite. set the channel's bitrate to fit (the **Test** button tells
+you what it's sending).
+
+## where the channels go
+
+by default they go to MediaMTX on the same server, `srt://127.0.0.1:8890?streamid=publish:{name}`.
+if your MediaMTX is on another machine, or you've got a password on publishing, change
+**Where the channels go** at the top of the Tuners tab, e.g.
+
+```
+srt://192.168.1.10:8890?streamid=publish:{name}:myuser:mypass
+```
+
+`{name}` turns into each channel's stream name.
+
+## if it doesn't work
+
+- **the scan says nothing received**: check the address, and that the box isn't using
+  all its tuners already (each tuner here takes one). on a SAT>IP box, try
+  **Connection: TCP**, some networks block the UDP it normally uses
+- **the scan finds nothing / not what you expected**: wrong frequency, polarisation or symbol
+  rate. try the same settings on a TV or in VLC first
+- **HDHomeRun gives just one channel**: some models only send one channel, not the whole
+  multiplex. use **Other (URL)** with `http://<box>:5004/auto/ch474000000` and if that
+  doesn't do it, your model can't
+- **a channel stutters**: the signal's too weak or your network's too busy. check the signal
+  strength on the box's own web page
+- the logs: `journalctl -u lulzycast-tuners -f`
+
+## the nerdy bit
+
+the settings live in `/etc/lulzycast/tuners.json` and the `lulzycast-tuners` service runs
+them. it picks up changes by itself.
+
+- each tuner reads its multiplex once: SAT>IP through ffmpeg (`satip://`, RTP passed
+  through untouched), HDHomeRun and URLs over HTTP. it goes onto a local multicast group,
+  `239.27.8.N:5000`, only on this machine (TTL 1)
+- each ticked channel is cut out of that with TSDuck (`tsp -P zap <service id> --eit`):
+  its video, all its audio, subtitles and teletext and its own EPG, with a rewritten PAT/SDT.
+  then it's pushed to the output over SRT
+- if anything falls over it restarts, waiting 2, 4, 8 up to 30 seconds between tries
+- status is in `/run/lulzycast-ts/tuners_status.json`
+
+from the command line:
+
+```sh
+python3 /opt/lulzycast/bin/tuners.py scan astra_11494h     # list the channels on a tuner
+python3 /opt/lulzycast/bin/tuners.py check                  # check tuners.json
+```
+
+a scan of a tuner that's already running reads what's already coming in, so it doesn't
+take a second tuner on the box.
+
+example `tuners.json`:
+
+```json
+{
+  "output": "srt://127.0.0.1:8890?streamid=publish:{name}",
+  "tuners": {
+    "astra_11494h": {
+      "type": "satip", "host": "192.168.1.50",
+      "tuning": {"src": 1, "freq": 11494, "pol": "h", "msys": "dvbs2", "sr": 22000},
+      "services": {
+        "17501": {"name": "news_hd", "enabled": true},
+        "17502": {"name": "music_hd", "enabled": false}
+      }
+    },
+    "dvbt_474": {
+      "type": "hdhomerun", "host": "192.168.1.60", "channel": "474000000",
+      "services": {"4164": {"name": "local_one", "enabled": true}}
+    }
+  }
+}
+```
+
+the SAT>IP `tuning` bits are the standard SAT>IP URL ones (`src`, `freq`, `pol`, `msys`,
+`sr`, `mtype`, `fec`, `ro`, `plts`, `bw`, `plp`...), so anything your box understands
+works. `"transport": "tcp"` on a tuner switches SAT>IP to RTP over TCP. `"port"` changes
+the box's port (554 SAT>IP, 5004 HDHomeRun). `"enabled": false` on a tuner turns it off
+without deleting it.

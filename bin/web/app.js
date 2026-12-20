@@ -197,7 +197,7 @@ async function refreshStatus() {
 }
 
 // ------------------------------------------------------------------ shell
-const TABS = [["status", "Status"], ["channels", "Channels"], ["muxes", "Multiplexes"], ["settings", "Settings"], ["alerts", "Alerts"],
+const TABS = [["status", "Status"], ["channels", "Channels"], ["muxes", "Multiplexes"], ["tuners", "Tuners"], ["settings", "Settings"], ["alerts", "Alerts"],
   ["access", "Access"], ["fault", "Fault screen"], ["history", "History"], ["raw", "Raw JSON"]];
 let $main, $savebar;
 
@@ -215,7 +215,7 @@ function render() {
 
 function renderMain() {
   const y = window.scrollY;
-  $main.replaceChildren(...({ status: pageStatus, channels: pageChannels, muxes: pageMuxes, settings: pageSettings, alerts: pageAlerts,
+  $main.replaceChildren(...({ status: pageStatus, channels: pageChannels, muxes: pageMuxes, tuners: pageTuners, settings: pageSettings, alerts: pageAlerts,
     access: pageAccess, fault: pageFault, history: pageHistory, raw: pageRaw }[TAB])());
   window.scrollTo(0, y);
 }
@@ -422,6 +422,8 @@ function channelCard(k, c) {
       field(c, "muxrate", "Output bitrate (Mb/s, CBR)", { type: "mbps" }),
       field(c, "aspect_ratio", "Aspect ratio", { type: "select", options: [["", "as the source signals"], ["16:9", "16:9"], ["4:3", "4:3"]],
         hint: "Rewritten in the video stream (no re-encode). SD widescreen: set 16:9." }),
+      field(c, "source_audio", "Source audio", { type: "select", options: [["", "AAC (most encoders)"], ["mp2", "MP2 (TV channels)"], ["ac3", "AC-3 / Dolby (TV channels)"], ["eac3", "E-AC-3"], ["other", "something else"]],
+        hint: "What the source sends. Not AAC: the AAC track is made from it instead of copied. The Tuners scan shows it." }),
       field(c, "source", "Source", { wide: true, placeholder: "srt://…, rtmp://…, https://…/index.m3u8, a YouTube/Twitch link, or /path/file.mp4",
         hint: "Video is copied as it comes. HLS and web pages take the best quality; add #720p to pick another. A file loops.", extra: h("div", { class: "row" }, probeButton(() => [c.source], srcOut), srcOut) }),
       field(c, "backup_sources", "Backup sources (one per line, tried in order)", { type: "lines", wide: true, placeholder: "any source, e.g. srt://… or /path/to/loop.mp4",
@@ -590,6 +592,148 @@ function pageSettings() {
       field(d, "web.port", "Port", { type: "number", placeholder: "8088" }),
       field(d, "web.allow", "Allowed client networks (one per line)", { type: "lines", wide: true, rows: 3,
         placeholder: "192.168.0.0/16", hint: "Empty = loopback + private LAN ranges. Changes apply when lulzycast-web restarts. Don't open this page to the internet." }))];
+}
+
+// ------------------------------------------------------------------ tuners
+// SAT>IP boxes and HDHomeRuns: one tuner per multiplex, tick the channels to split
+// out; each goes to MediaMTX (tuners.json, run by lulzycast-tuners).
+const SYSTEMS = [["dvbs2", "Satellite DVB-S2"], ["dvbs", "Satellite DVB-S"], ["dvbt2", "Terrestrial DVB-T2"], ["dvbt", "Terrestrial DVB-T"], ["dvbc", "Cable DVB-C"]];
+function pageTuners() {
+  const box = h("div", {}, h("p", { class: "muted" }, "loading…"));
+  api("GET", "/api/tuners").then((r) => {
+    const cfg = JSON.parse(JSON.stringify(r.config));
+    cfg.tuners = cfg.tuners || {};
+    const st = (r.status && r.status.tuners) || {};
+    const scans = {};
+    const msg = h("div");
+    const say = (t, bad) => msg.replaceChildren(h("div", { class: "msg " + (bad ? "bad" : "ok") }, t));
+    const dirty = h("span", { class: "muted" });
+    let saved = JSON.stringify(cfg);
+    const touch = () => { dirty.textContent = JSON.stringify(cfg) === saved ? "" : "unsaved changes"; };
+    const inp = (obj, key, ph, o = {}) => h("input", { type: o.number ? "number" : "text", value: obj[key] ?? "", placeholder: ph || "",
+      style: o.w ? `width:${o.w}` : "",
+      oninput: (e) => { const v = e.target.value.trim(); if (v === "") delete obj[key]; else obj[key] = o.number ? Number(v) : v; touch(); } });
+    const sel = (obj, key, opts, def) => { const el = h("select", { onchange: (e) => { obj[key] = e.target.value; touch(); draw(); } },
+      ...opts.map(([v, l]) => h("option", { value: v, selected: (obj[key] ?? def) === v }, l))); return el; };
+    const lab = (t, el, hint) => h("label", { class: "f" }, t, el, hint ? h("span", { class: "hint" }, hint) : null);
+    const outHost = () => { try { return new URL((cfg.output || r.output_default).replace("{name}", "x").replace(/^srt:/, "http:")).hostname; } catch (e) { return "127.0.0.1"; } };
+    const list = h("div");
+
+    function tuningFields(t) {
+      if (t.type === "hdhomerun") return [
+        lab("Box address", inp(t, "host", "192.168.1.60")),
+        lab("Frequency (Hz)", inp(t, "channel", "474000000"), "The multiplex's frequency, e.g. 474000000 for 474 MHz.")];
+      if (t.type === "url") return [lab("URL", inp(t, "url", "http://…  or  satip://…/?freq=…"), "Any address that gives a whole multiplex as raw MPEG-TS.")];
+      t.tuning = t.tuning || {};
+      const tu = t.tuning; const sys = tu.msys || "dvbs2";
+      const f = [lab("Box address", inp(t, "host", "192.168.1.50")),
+        lab("System", sel(tu, "msys", SYSTEMS, "dvbs2")),
+        lab("Frequency (MHz)", inp(tu, "freq", sys.startsWith("dvbs") ? "11494" : "474", { number: true }))];
+      if (sys.startsWith("dvbs")) f.push(
+        lab("Satellite input", inp(tu, "src", "1", { number: true }), "Which dish/LNB input on the box (DiSEqC position): usually 1."),
+        lab("Polarisation", sel(tu, "pol", [["h", "Horizontal"], ["v", "Vertical"], ["l", "Left"], ["r", "Right"]], "h")),
+        lab("Symbol rate (kS/s)", inp(tu, "sr", "22000", { number: true })));
+      if (sys.startsWith("dvbt")) f.push(lab("Bandwidth (MHz)", inp(tu, "bw", "8", { number: true })));
+      if (sys === "dvbc") f.push(lab("Symbol rate (kS/s)", inp(tu, "sr", "6900", { number: true })),
+        lab("Modulation", sel(tu, "mtype", [["256qam", "256-QAM"], ["64qam", "64-QAM"], ["128qam", "128-QAM"]], "256qam")));
+      f.push(lab("Connection", sel(t, "transport", [["udp", "UDP (normal)"], ["tcp", "TCP (if UDP gets blocked)"]], "udp")));
+      return f;
+    }
+
+    function svcTable(tid, t) {
+      t.services = t.services || {};
+      const sc = scans[tid];
+      const rows = new Map();
+      for (const [sid, s] of Object.entries(t.services)) rows.set(sid, { sid, cfg: s });
+      if (sc && sc.services) for (const s of sc.services) {
+        const k = String(s.sid); const e = rows.get(k) || { sid: k }; e.scan = s; rows.set(k, e);
+      }
+      if (!rows.size) return h("p", { class: "muted" }, "No channels yet. Press Scan to see what's on this multiplex.");
+      const sst = (st[tid] && st[tid].services) || {};
+      const body = [...rows.values()].sort((a, b) => a.sid - b.sid).map((e) => {
+        const s = e.scan || {};
+        const on = !!(e.cfg && e.cfg.enabled !== false);
+        const name = h("input", { type: "text", value: (e.cfg && e.cfg.name) || s.suggested_name || "", style: "width:12em",
+          oninput: (ev) => { if (e.cfg) { e.cfg.name = ev.target.value.trim(); touch(); } } });
+        const cb = h("input", { type: "checkbox", checked: on, onchange: (ev) => {
+          if (!e.cfg) { e.cfg = t.services[e.sid] = { name: name.value.trim() || s.suggested_name || ("service_" + e.sid), enabled: true }; }
+          e.cfg.enabled = ev.target.checked; touch(); } });
+        const run = sst[e.sid];
+        const audio = s.audio ? s.audio.join(", ") : "";
+        const a0 = (s.audio && s.audio[0] || "").split(" ")[0];
+        return h("tr", {},
+          h("td", {}, cb), h("td", { class: "mono" }, e.sid), h("td", {}, s.name || "", s.scrambled ? h("span", { class: "badge bad", title: "encrypted: needs a decoder card, won't play" }, " scrambled") : null),
+          h("td", {}, (s.video || []).join("/")), h("td", {}, audio),
+          h("td", {}, name),
+          h("td", {}, run ? h("span", { class: "badge " + (run.running ? "ok" : "bad") }, run.running ? "sending" : "stopped") : ""),
+          h("td", { class: "muted", style: "font-size:12px" }, on && e.cfg && e.cfg.name ? `srt://${outHost()}:8890?streamid=read:${e.cfg.name}&mode=caller` +
+            (a0 && a0 !== "aac" ? ` · Source audio: ${a0}` : "") : ""));
+      });
+      return h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On"), h("th", {}, "ID"), h("th", {}, "Channel"), h("th", {}, "Video"), h("th", {}, "Audio"),
+        h("th", {}, "Stream name"), h("th", {}, ""), h("th", {}, "Use as a channel's source"))), h("tbody", {}, ...body));
+    }
+
+    function tunerCard(tid) {
+      const t = cfg.tuners[tid];
+      const ts = st[tid];
+      const scanOut = h("span", { class: "muted" });
+      const scanBtn = h("button", { class: "b", onclick: async () => {
+        scanBtn.disabled = true; scanOut.textContent = "scanning, about 10 seconds…";
+        try {
+          const unsaved = JSON.stringify(cfg.tuners[tid]) !== JSON.stringify((JSON.parse(saved).tuners || {})[tid]);
+          const res = await api("POST", "/api/tuners/scan", unsaved ? { spec: { ...t, services: {} } } : { tuner: tid });
+          if (!res.ok) { scanOut.textContent = res.error || "scan failed"; return; }
+          scans[tid] = res; draw();
+        } catch (e) { scanOut.textContent = e.message; } finally { scanBtn.disabled = false; }
+      } }, "Scan");
+      const sc = scans[tid];
+      return h("div", { class: "card" },
+        h("h3", {}, tid, " ", ts ? h("span", { class: "badge " + (ts.running ? "ok" : "") }, ts.running ? "tuned" : "idle") : null,
+          ts && ts.restarts ? h("span", { class: "muted" }, ` ${ts.restarts} restarts`) : null),
+        h("div", { class: "grid" },
+          lab("Type", sel(t, "type", [["satip", "SAT>IP box"], ["hdhomerun", "HDHomeRun"], ["url", "Other (URL)"]], "satip")),
+          ...tuningFields(t),
+          lab("On", h("input", { type: "checkbox", checked: t.enabled !== false, onchange: (e) => { t.enabled = e.target.checked; touch(); } }))),
+        h("div", { class: "row", style: "margin:8px 0" }, scanBtn, scanOut,
+          sc ? h("span", { class: "muted" }, ` ${sc.services.length} channels, ${(sc.bitrate / 1e6).toFixed(1)} Mb/s`) : null,
+          h("button", { class: "b sm", style: "margin-left:auto", onclick: () => { delete cfg.tuners[tid]; touch(); draw(); } }, "Remove tuner")),
+        svcTable(tid, t));
+    }
+
+    function draw() { list.replaceChildren(...Object.keys(cfg.tuners).sort().map(tunerCard)); }
+
+    const newId = h("input", { type: "text", placeholder: "e.g. astra_11494h", style: "width:14em" });
+    const outIn = h("input", { type: "text", value: cfg.output || "", placeholder: r.output_default, style: "width:100%",
+      oninput: (e) => { const v = e.target.value.trim(); if (v) cfg.output = v; else delete cfg.output; touch(); draw(); } });
+    draw();
+    box.replaceChildren(
+      h("div", { class: "card" }, h("h3", {}, "Where the channels go"),
+        h("p", { class: "muted" }, "Each ticked channel is sent here as its own stream; {name} becomes its stream name. " +
+          "MediaMTX on this machine is the default. For MediaMTX somewhere else use its address, e.g. srt://192.168.1.10:8890?streamid=publish:{name}"),
+        outIn),
+      list,
+      h("div", { class: "card" }, h("h3", {}, "Add a tuner"),
+        h("p", { class: "muted" }, "One tuner per multiplex (a satellite transponder, or a DVB-T/C frequency). It uses one tuner on the box however many of its channels you tick."),
+        h("div", { class: "row" }, newId, h("button", { class: "b", onclick: () => {
+          const id = newId.value.trim().toLowerCase();
+          if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) return say("Id: lowercase letters, digits, - and _ only.", true);
+          if (cfg.tuners[id]) return say("There's already a tuner called " + id + ".", true);
+          cfg.tuners[id] = { type: "satip", tuning: { msys: "dvbs2", src: 1, pol: "h" }, services: {} };
+          newId.value = ""; msg.replaceChildren(); touch(); draw();
+        } }, "Add"))),
+      msg,
+      h("div", { class: "row" }, h("button", { class: "b primary", onclick: async () => {
+        try {
+          const res = await api("POST", "/api/tuners", { config: cfg });
+          if (!res.ok) return say(res.error, true);
+          Object.assign(cfg, res.config); saved = JSON.stringify(cfg); touch();
+          say("Saved. Tuners start and stop within a few seconds; channels that didn't change keep running.");
+        } catch (e) { say(e.message, true); }
+      } }, "Save"), dirty),
+      h("div", { class: "card muted" }, "Scrambled (encrypted) channels can't be used: there's no decoder card. " +
+        "Channels from TV usually have MP2 or AC-3 audio: when you make a channel from one, set its Source audio to match (shown next to it once it's on)."));
+  }).catch((e) => box.replaceChildren(h("div", { class: "msg bad" }, e.message)));
+  return [h("h2", {}, "Tuners"), box];
 }
 
 // ------------------------------------------------------------------ alerts

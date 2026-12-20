@@ -92,18 +92,19 @@ fingerprints() {
   echo "mux=$(fp "$B/run_mux.sh" "$U/lulzycast-mux@.service")"
   echo "muxd=$(fp "$B/muxd.py" "$U/lulzycast-muxd.service")"
   echo "monitor=$(fp "$B/monitor.py" "$U/lulzycast-monitor.service")"
-  echo "web=$(fp "$B/webui.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
+  echo "tuners=$(fp "$B/tuners.py" "$U/lulzycast-tuners.service")"
+  echo "web=$(fp "$B/webui.py" "$B/tuners.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
 }
 declare -A before after
 while IFS='=' read -r k v; do before[$k]="$v"; done < <(fingerprints)
 install -d -m 755 "$PREFIX/bin" "$ETC" /var/lib/lulzycast /etc/nginx/snippets
 install -m 755 "$SRC"/bin/run_channel.sh "$SRC"/bin/run_srt.sh "$SRC"/bin/run_udphttp.sh "$SRC"/bin/run_mux.sh \
                "$SRC"/bin/epg_generator.py "$SRC"/bin/fetcher.py "$SRC"/bin/teletext.py "$SRC"/bin/srt_server.py \
-               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py \
+               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py "$SRC"/bin/tuners.py \
                "$SRC"/bin/lulzycastctl "$PREFIX/bin/"
 install -d -m 755 "$PREFIX/bin/web"
 install -m 644 "$SRC"/bin/web/index.html "$SRC"/bin/web/app.js "$SRC"/bin/web/app.css "$PREFIX/bin/web/"
-install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/VERSION" "$PREFIX/"
+install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/TUNERS.md" "$SRC/VERSION" "$PREFIX/"
 [[ -f "$SRC/TUTORIAL.md" ]] && install -m 644 "$SRC/TUTORIAL.md" "$PREFIX/"
 install -m 644 "$SRC/config/channels.json.example" "$ETC/channels.json.example"
 # Teletext page(s): installed once, then yours to edit (re-read live, no restart needed)
@@ -133,6 +134,8 @@ sysctl -q -p /etc/sysctl.d/90-lulzycast-udp.conf
 install -m 644 "$SRC"/systemd/* /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --quiet lulzycast.target
+# tuners: idle until you add one in the settings page (Tuners tab)
+systemctl enable --quiet lulzycast-tuners.service
 while IFS='=' read -r k v; do after[$k]="$v"; done < <(fingerprints)
 changed() { [[ "${before[$1]}" != "${after[$1]}" ]]; }
 
@@ -148,7 +151,7 @@ c = json.load(open(sys.argv[1]))
 c["channels"], c["multiplexes"] = {}, {}
 json.dump(c, open(sys.argv[2], "w"), indent=2, ensure_ascii=False)' "$SRC/config/channels.json.example" "$CONFIG"
   chmod 644 "$CONFIG"
-  systemctl start lulzycast-web.service
+  systemctl start lulzycast-web.service lulzycast-tuners.service
   say "Fresh install done"
   cat <<EOF
   Next:
@@ -173,6 +176,8 @@ if [[ $DO_APPLY == 1 ]]; then
   changed muxd && { echo "restarting lulzycast-muxd (updated)"; systemctl try-restart lulzycast-muxd.service; }
   changed monitor && { echo "restarting lulzycast-monitor (updated)"; systemctl try-restart lulzycast-monitor.service; }
   changed web && { echo "restarting lulzycast-web (updated)"; systemctl try-restart lulzycast-web.service; }
+  if changed tuners; then echo "restarting lulzycast-tuners (updated)"; systemctl restart lulzycast-tuners.service
+  else systemctl start lulzycast-tuners.service; fi
   if changed playout; then
     echo "(playout scripts changed: restarting all channels)"
     lulzycastctl apply --restart

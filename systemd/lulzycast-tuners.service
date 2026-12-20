@@ -1,0 +1,17 @@
+[Unit]
+Description=Lulzycast tuners (SAT>IP / HDHomeRun channels to MediaMTX)
+After=network-online.target
+Wants=network-online.target
+PartOf=lulzycast.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/lulzycast/bin/tuners.py run
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=15
+
+[Install]
+WantedBy=lulzycast.target

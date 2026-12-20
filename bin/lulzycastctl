@@ -172,6 +172,8 @@ def validate(cfg):
         for key in GAIN_KEYS:
             if key in c:
                 check_gain(f"{ch}: ", key, c[key])
+        if c.get("source_audio", "aac") not in SOURCE_AUDIO_TYPES:
+            raise ConfigError(f"{ch}: source_audio must be one of {', '.join(SOURCE_AUDIO_TYPES)}")
         for b in c.get("backup_sources", []):
             if not valid_source(b):
                 raise ConfigError(f"{ch}: backup source '{b}' is not {SOURCE_KINDS}")
@@ -256,6 +258,7 @@ def teletext_settings(cfg, c):
 
 
 AUDIO_TRACK_TYPES = ("mp2", "ac3", "aac")
+SOURCE_AUDIO_TYPES = ("aac", "mp2", "ac3", "eac3", "other")   # the source's audio codec
 
 
 def audio_tracks(cfg, c):
@@ -420,6 +423,7 @@ def channel_env(cfg, ch):
         "AAC_PID": track_pid(c, "aac"),
         "AC3_BITRATE": c.get("ac3_bitrate", cfg.get("ac3_bitrate", "256k")),
         "MP2_GAIN_DB": gain_str(c.get("mp2_gain_db", cfg.get("mp2_gain_db", 0))),
+        "SOURCE_AUDIO": c.get("source_audio", "aac"),
         "AC3_GAIN_DB": gain_str(c.get("ac3_gain_db", cfg.get("ac3_gain_db", 0))),
         "HTTP_MUXRATE": c.get("http_muxrate", c["muxrate"]),
         "HTTP_CONTROL_PORT": int(c["control_port"]) + 1,
