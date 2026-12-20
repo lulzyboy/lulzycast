@@ -429,6 +429,8 @@ function channelCard(k, c) {
       field(c, "backup_sources", "Backup sources (one per line, tried in order)", { type: "lines", wide: true, placeholder: "any source, e.g. srt://… or /path/to/loop.mp4",
         hint: "Used when the source stops; switches back automatically when it returns.",
         extra: h("div", { class: "row" }, probeButton(() => c.backup_sources || [], bakOut), bakOut) }),
+      field(c, "source_one_connection", "Source allows only one connection (only the playout ever opens it; no format checks)", { type: "bool", wide: true }),
+      field(c, "source_realtime", "Read the source at normal speed (-re): for sources that send a burst when you connect", { type: "bool", wide: true }),
       tracksField(c, draft),
       field(c, "http_audio_bitrate", "MP2 bitrate", { type: "select",
         options: [["", "global (" + ((draft.http || {}).audio_bitrate || "256k") + ")"], "128k", "160k", "192k", "224k", "256k", "320k", "384k"] }),

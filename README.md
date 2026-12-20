@@ -479,6 +479,15 @@ copied as it arrives: the channel's resolution, frame rate and codec are the sou
 | Local file | `/srv/video/loop.mp4` | looped in real time from a random point |
 | YouTube | `https://www.youtube.com/@channel/live` (or `ytdlp:<url>`) | via yt-dlp + quickjs; `#720` limits the height |
 | Twitch, Dailymotion, Kick, ... | `https://www.twitch.tv/name` (or `streamlink:<url>`) | via streamlink; `#720p` picks a quality |
+| Plain HTTP stream via streamlink | `streamlink:httpstream://https://example.com/stream` | streamlink fetches it and buffers it for ffmpeg |
+
+**Picky sources** (two tickboxes on the channel in the panel). *Source allows only one
+connection* (`source_one_connection`): normally the playout and the panel also open the
+source briefly to check its picture format, and a provider that limits connections may
+stall or cut off the real stream because of it. Ticked, only the playout ever opens it; the
+format is checked once, the very first time, and kept. *Read the source at normal speed*
+(`source_realtime`): adds ffmpeg `-re`, for sources that send a big burst when you
+connect.
 
 YouTube often refuses servers ("Sign in to confirm you're not a bot"). Export the cookies of a
 browser signed in to YouTube (any "cookies.txt" extension, Netscape format) to

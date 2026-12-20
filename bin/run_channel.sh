@@ -401,12 +401,24 @@ while true; do
   echo "lulzycast-ts@${CH}: using source $ACTIVE: $SRC" >&2
 
   # Learn the source format and (re)make the fault screen if needed, in the background.
-  ( f="$(probe_fmt "$SRC")"
+  # channels.json "source_one_connection": the source line takes one viewer at a time,
+  # so never open it beside the player: learn the format only once (the first start,
+  # before the player connects) and keep it.
+  learn_fmt() {
+    local f; f="$(probe_fmt "$SRC")"
     if [[ -n "$f" ]]; then
       mkdir -p "$FILLER_DIR"
       [[ "$(cat "$FMT_FILE" 2>/dev/null)" == "$f" ]] || echo "$f" > "$FMT_FILE"
-      m="$(filler_master)" && [[ ! -s "$m" ]] && "$BIN_DIR/run_channel.sh" "$CH" make-filler
-    fi ) &
+      m="$(filler_master)" && [[ ! -s "$m" ]] && "$@"
+    fi
+    return 0
+  }
+  if [[ "${SOURCE_ONE_CONN:-0}" == 1 ]]; then
+    # in the foreground, so the fault screen encode is sent off on its own
+    [[ -s "$FMT_FILE" ]] || learn_fmt setsid -f "$BIN_DIR/run_channel.sh" "$CH" make-filler
+  else
+    learn_fmt "$BIN_DIR/run_channel.sh" "$CH" make-filler &
+  fi
 
   # Open the source (see src_kind). Network sources give up after 10 s without data;
   # files (local or over HTTP) are looped in real time from a random start.
@@ -421,7 +433,7 @@ while true; do
   elif [[ ( "$KIND" == live || "$KIND" == vod ) && "$SRC" == http* ]]; then
     IN="$(hls_pick "$SRC")"
   fi
-  if [[ "$KIND" == live && "$IN" == http* ]]; then
+  if [[ "$KIND" == live && "$IN" == http* && "${SOURCE_ONE_CONN:-0}" != 1 ]]; then
     # a finite file over HTTP (e.g. .ts or HLS VOD) must be paced and looped
     # shellcheck disable=SC2046
     d="$(timeout 15 ffprobe -v error $(net_args "$IN" 8) -show_entries format=duration -of csv=p=0 "$IN" 2>/dev/null | cut -d. -f1)"
@@ -429,11 +441,15 @@ while true; do
   fi
   echo "lulzycast-ts@${CH}: source type $KIND" >&2
   case "$KIND" in
-    live) read -ra SRC_ARGS <<< "$(net_args "$IN" 10)" ;;
+    live) read -ra SRC_ARGS <<< "$(net_args "$IN" 10)"
+          # channels.json "source_realtime": read at the stream's own speed (-re), for
+          # sources that send a burst on connect or arrive faster than real time
+          [[ "${SOURCE_REALTIME:-0}" == 1 ]] && SRC_ARGS=(-re "${SRC_ARGS[@]}") ;;
     streamlink)
       IN="pipe:0"
       SL=(streamlink --stdout --loglevel warning --stream-segment-timeout 10 --stream-timeout 20
-          --retry-open 2 "$(sl_url "$SRC")" "$(sl_quality "$SRC")") ;;
+          --retry-open 2 "$(sl_url "$SRC")" "$(sl_quality "$SRC")")
+      [[ "${SOURCE_REALTIME:-0}" == 1 ]] && SRC_ARGS=(-re) ;;
     vod|file)
       [[ "$KIND" == file ]] && IN="${SRC#file:}"
       # shellcheck disable=SC2046
@@ -470,7 +486,7 @@ while true; do
   # wrong one (e.g. 720x576 16:9 sent as 16:11 = 4:3) is fixed here. No re-encode.
   VBSF=()
   if [[ -n "$ASPECT_RATIO" ]]; then
-    F="$(cat "$FMT_FILE" 2>/dev/null)"; [[ -n "$F" ]] || F="$(probe_fmt "$SRC")"
+    F="$(cat "$FMT_FILE" 2>/dev/null)"; [[ -n "$F" || "${SOURCE_ONE_CONN:-0}" == 1 ]] || F="$(probe_fmt "$SRC")"
     read -r FW FH _ _ _ FCODEC <<< "$F"
     if [[ "${FW:-0}" -gt 0 ]]; then
       case "${FCODEC:-h264}" in

@@ -363,7 +363,9 @@ def refresh_formats():
         for ch, c in chans.items():
             if c.get("enabled", True) is False:
                 continue
-            label = source_format(c.get("source") or c.get("rtsp_source", ""))
+            # a one-connection source line is never opened beside the playout
+            label = "not checked (source allows one connection)" if c.get("source_one_connection") \
+                else source_format(c.get("source") or c.get("rtsp_source", ""))
             with FORMATS_LOCK:
                 FORMATS[ch] = {"label": label, "t": time.time()}
     finally:

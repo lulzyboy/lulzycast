@@ -8,6 +8,11 @@
 - Reads standard DVB EIT, including Freeview HD/Freesat compressed text, and Sky UK's
   OpenTV 7-day guide (`"epg": "sky_uk"`). The decoding tables are downloaded at install
   from tvheadend (GPL, pinned version), not shipped in this repo.
+- **Picky sources:** per-channel tickboxes "Source allows only one connection" (no extra
+  format checks from the playout or the panel; only the playout opens it) and "Read the
+  source at normal speed" (ffmpeg `-re`).
+- Sources can force a streamlink protocol, e.g. `streamlink:httpstream://https://...` for a
+  plain HTTP stream that needs a buffer.
 
 ## 1.1.0
 
