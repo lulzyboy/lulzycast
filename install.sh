@@ -92,35 +92,23 @@ fingerprints() {
   echo "mux=$(fp "$B/run_mux.sh" "$U/lulzycast-mux@.service")"
   echo "muxd=$(fp "$B/muxd.py" "$U/lulzycast-muxd.service")"
   echo "monitor=$(fp "$B/monitor.py" "$U/lulzycast-monitor.service")"
-  echo "tuners=$(fp "$B/tuners.py" "$B/dvb_epg.py" "$B/hdhr_legacy.py" "$U/lulzycast-tuners.service")"
-  echo "web=$(fp "$B/webui.py" "$B/lulzycastctl" "$B/tuners.py" "$B/dvb_epg.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
+  echo "web=$(fp "$B/webui.py" "$B/lulzycastctl" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
 }
 declare -A before after
 while IFS='=' read -r k v; do before[$k]="$v"; done < <(fingerprints)
 install -d -m 755 "$PREFIX/bin" "$ETC" /var/lib/lulzycast /etc/nginx/snippets
 install -m 755 "$SRC"/bin/run_channel.sh "$SRC"/bin/run_srt.sh "$SRC"/bin/run_udphttp.sh "$SRC"/bin/run_mux.sh \
                "$SRC"/bin/epg_generator.py "$SRC"/bin/fetcher.py "$SRC"/bin/teletext.py "$SRC"/bin/srt_server.py \
-               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py "$SRC"/bin/tuners.py "$SRC"/bin/dvb_epg.py "$SRC"/bin/hdhr_legacy.py \
+               "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py \
                "$SRC"/bin/lulzycastctl "$PREFIX/bin/"
 install -d -m 755 "$PREFIX/bin/web"
 install -m 644 "$SRC"/bin/web/index.html "$SRC"/bin/web/app.js "$SRC"/bin/web/app.css "$PREFIX/bin/web/"
-install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/TUNERS.md" "$SRC/VERSION" "$PREFIX/"
+install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/VERSION" "$PREFIX/"
 [[ -f "$SRC/TUTORIAL.md" ]] && install -m 644 "$SRC/TUTORIAL.md" "$PREFIX/"
 install -m 644 "$SRC/config/channels.json.example" "$ETC/channels.json.example"
 # Teletext page(s): installed once, then yours to edit (re-read live, no restart needed)
 [[ -f "$ETC/teletext.t42" ]] || install -m 644 "$SRC/config/teletext.example.t42" "$ETC/teletext.t42"
 ln -sf "$PREFIX/bin/lulzycastctl" /usr/local/bin/lulzycastctl
-
-# Decoding tables for compressed TV guide text off tuners (Freeview HD, Sky's 7-day guide).
-# Not part of lulzycast: downloaded from tvheadend (GPL), pinned to one version.
-EPG_TABLES="$PREFIX/share/epg"
-if ! grep -qs "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import dvb_epg; print(dvb_epg.TVH)' "$SRC/bin")" "$EPG_TABLES/SOURCE.txt"; then
-  if python3 -B "$SRC/bin/dvb_epg.py" fetch-tables "$EPG_TABLES" >/dev/null 2>&1; then
-    echo "TV guide decoding tables: downloaded"
-  else
-    echo "TV guide decoding tables: download failed (Freeview HD / Sky 7-day guides need them; re-run install.sh later)"
-  fi
-fi
 
 # UdpServer (multicast -> HTTP relay): prebuilt binary if it runs here, else build.
 tmpbin="$(mktemp)"
@@ -145,8 +133,19 @@ sysctl -q -p /etc/sysctl.d/90-lulzycast-udp.conf
 install -m 644 "$SRC"/systemd/* /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --quiet lulzycast.target
-# tuners: idle until you add one in the settings page (Tuners tab)
-systemctl enable --quiet lulzycast-tuners.service
+# Tuners moved to lulzytuner (https://github.com/lulzyboy/lulzytuner) after 1.1. A 1.1
+# tuner service is left running until lulzytuner is installed (it takes the tuners over
+# and switches this one off), so nobody's tuner channels stop on an update.
+if [[ -f "$U/lulzycast-tuners.service" ]]; then
+  if [[ -d /opt/lulzytuner ]]; then
+    systemctl disable --now --quiet lulzycast-tuners.service 2>/dev/null || true
+    rm -f "$U/lulzycast-tuners.service" "$B/tuners.py" "$B/dvb_epg.py" "$B/hdhr_legacy.py" "$PREFIX/TUNERS.md"
+    systemctl daemon-reload
+    echo "removed Lulzycast's old tuner service (lulzytuner does it now)"
+  elif systemctl is-enabled --quiet lulzycast-tuners.service 2>/dev/null; then
+    TUNERS_NOTICE=1
+  fi
+fi
 while IFS='=' read -r k v; do after[$k]="$v"; done < <(fingerprints)
 changed() { [[ "${before[$1]}" != "${after[$1]}" ]]; }
 
@@ -162,7 +161,7 @@ c = json.load(open(sys.argv[1]))
 c["channels"], c["multiplexes"] = {}, {}
 json.dump(c, open(sys.argv[2], "w"), indent=2, ensure_ascii=False)' "$SRC/config/channels.json.example" "$CONFIG"
   chmod 644 "$CONFIG"
-  systemctl start lulzycast-web.service lulzycast-tuners.service
+  systemctl start lulzycast-web.service
   say "Fresh install done"
   cat <<EOF
   Next:
@@ -187,8 +186,6 @@ if [[ $DO_APPLY == 1 ]]; then
   changed muxd && { echo "restarting lulzycast-muxd (updated)"; systemctl try-restart lulzycast-muxd.service; }
   changed monitor && { echo "restarting lulzycast-monitor (updated)"; systemctl try-restart lulzycast-monitor.service; }
   changed web && { echo "restarting lulzycast-web (updated)"; systemctl try-restart lulzycast-web.service; }
-  if changed tuners; then echo "restarting lulzycast-tuners (updated)"; systemctl restart lulzycast-tuners.service
-  else systemctl start lulzycast-tuners.service; fi
   if changed playout; then
     echo "(playout scripts changed: restarting all channels)"
     lulzycastctl apply --restart
@@ -199,4 +196,14 @@ if [[ $DO_APPLY == 1 ]]; then
   lulzycastctl status
 else
   echo "--no-apply: services untouched. Run 'lulzycastctl apply --restart' to use the new files."
+fi
+
+if [[ "${TUNERS_NOTICE:-0}" == 1 ]]; then
+  say "Your tuners"
+  cat <<'TXT'
+  Tuners (SAT>IP / HDHomeRun) are their own project now: lulzytuner.
+  Your tuners keep running as they are for now, but they won't get updates here.
+  To move them over (it takes your settings, nothing to redo):
+    git clone https://github.com/lulzyboy/lulzytuner.git && cd lulzytuner && sudo ./install.sh
+TXT
 fi

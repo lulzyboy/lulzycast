@@ -174,7 +174,7 @@ def validate(cfg):
                 check_gain(f"{ch}: ", key, c[key])
         if c.get("source_audio", "aac") not in SOURCE_AUDIO_TYPES:
             raise ConfigError(f"{ch}: source_audio must be one of {', '.join(SOURCE_AUDIO_TYPES)}")
-        for key in ("source_one_connection", "source_realtime"):
+        for key in ("source_one_connection", "source_realtime", "on_demand"):
             if not isinstance(c.get(key, False), bool):
                 raise ConfigError(f"{ch}: {key} must be true or false")
         for b in c.get("backup_sources", []):
@@ -185,8 +185,8 @@ def validate(cfg):
                 mt = re.match(r"^(\d+)k$", str(c[key]))
                 if not mt or not lo <= int(mt.group(1)) <= hi:
                     raise ConfigError(f"{ch}: {key} must be like \"192k\", {lo}k-{hi}k (got '{c[key]}')")
-        if c.get("epg_url") and not re.match(r"^(https?://\S+|tuner://[a-z0-9][a-z0-9_-]{0,31})$", c["epg_url"]):
-            raise ConfigError(f"{ch}: epg_url must be an http(s):// XMLTV URL or tuner://<tuner> (got '{c['epg_url']}')")
+        if c.get("epg_url") and not re.match(r"^https?://\S+$", c["epg_url"]):
+            raise ConfigError(f"{ch}: epg_url must be an http(s):// XMLTV URL (got '{c['epg_url']}')")
         ar = c.get("aspect_ratio", cfg.get("aspect_ratio", ""))
         if ar and ar not in ("16:9", "4:3"):
             raise ConfigError(f"{ch}: aspect_ratio is \"16:9\", \"4:3\" or \"\" (keep the source's), got '{ar}'")
@@ -375,7 +375,8 @@ def load(path):
 # --------------------------------------------------------------------------- env
 
 SOURCE_KINDS = ("an srt://, rtsp(s)://, rtmp(s)://, udp://, rtp://, http(s):// (HLS, TS, a file, "
-                "or a YouTube/Twitch/... page via streamlink) URL, streamlink:<url> (or streamlink:httpstream://<url>), or an absolute file path")
+                "or a YouTube/Twitch/... page via streamlink) URL, streamlink:<url> (or streamlink:httpstream://<url>), "
+                "or an absolute file path")
 
 
 def valid_source(s: str) -> bool:
@@ -735,7 +736,14 @@ def cmd_apply(args):
 
     want = set()
     per_channel = cfg["srt"]["enabled"] and cfg["srt"].get("per_channel_ports", True)
+    ch_on_demand = set()
     for ch in chans:
+        if chans[ch].get("on_demand"):
+            # started/stopped by lulzycast-muxd when viewers come and go. No per-channel
+            # SRT listener: it would watch the channel all the time (the shared SRT port
+            # joins only while it has a client)
+            ch_on_demand.add(f"lulzycast-ts@{ch}.service")
+            continue
         want.add(f"lulzycast-ts@{ch}.service")
         if per_channel:
             want.add(f"lulzycast-srt@{ch}.service")
@@ -781,11 +789,19 @@ def cmd_apply(args):
         (on_demand if m.get("on_demand", True) else want).add(f"lulzycast-mux@{name}.service")
         mux_hash[name] = digest([m, mux_env(cfg, name)])
 
-    for unit in sorted(known_instances() - want - on_demand):
+    for unit in sorted(known_instances() - want - on_demand - ch_on_demand):
         run(["systemctl", "disable", "--now", "--quiet", unit], check=False)
         print(f"stopped + disabled {unit}")
 
     for ch in chans:
+        if f"lulzycast-ts@{ch}.service" in ch_on_demand:
+            unit = f"lulzycast-ts@{ch}.service"
+            run(["systemctl", "disable", "--quiet", unit], check=False)
+            changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch])
+            if (args.restart or changed) and unit_active(unit):
+                run(["systemctl", "restart", unit])
+                print(f"restarted {ch} (on demand, has viewers)")
+            continue
         units = [u for u in (f"lulzycast-ts@{ch}.service", f"lulzycast-srt@{ch}.service") if u in want]
         run(["systemctl", "enable", "--quiet", *units])
         is_new = ch not in prev.get("channels", {})
@@ -815,7 +831,7 @@ def cmd_apply(args):
         elif not unit_active(unit):
             run(["systemctl", "start", unit])
             print(f"started multiplex {name}")
-    if on_demand:
+    if on_demand or ch_on_demand:
         run(["systemctl", "enable", "--quiet", "lulzycast-muxd.service"])
         run(["systemctl", "start", "lulzycast-muxd.service"])
     else:
@@ -866,8 +882,11 @@ def cmd_status(args):
         ttx = f"P{load_ttx_page(tt['file'])}" if tt["enabled"] else "-"
         if tt["enabled"] and c.get("teletext_guide_page"):
             ttx += f"+{c['teletext_guide_page']}"
+        play = st(f'lulzycast-ts@{ch}.service')
+        if c.get("on_demand"):
+            play, srt = ("watched" if play == "active" else "idle"), "shared"
         print(f"{ch:12} {c['service_name'][:18]:18} {c['service_id']:>4} "
-              f"{st(f'lulzycast-ts@{ch}.service'):9} {srt:9} {c['srt_port']:<8} {ttx:9} {url}")
+              f"{play:9} {srt:9} {c['srt_port']:<8} {ttx:9} {url}")
     print(f"\nepg: {st('lulzycast-epg.service')}   fetch: {st('lulzycast-fetch.service')}   http relay: "
           f"{st('lulzycast-udphttp.service') if cfg['http']['enabled'] else 'off'}   "
           f"playlist: {(base + '/ts/playlist.m3u' if cfg['http'].get('nginx', True) else PLAYLIST_FILE) if cfg['http']['enabled'] else '-'}")

@@ -2,25 +2,14 @@
 
 ## 1.2.0
 
-- **TV guide off the tuner:** while a tuner runs its DVB EIT is read every 15 minutes and
-  written as XMLTV; a channel uses it with `"epg_url": "tuner://<tuner>"`.
-  `tuners.py capture-guide` saves a sample.
-- Reads standard DVB EIT, including Freeview HD/Freesat compressed text, and Sky UK's
-  OpenTV 7-day guide (`"epg": "sky_uk"`). The decoding tables are downloaded at install
-  from tvheadend (GPL, pinned version), not shipped in this repo.
-- **BISS:** scrambled feeds you've got a BISS-1 key for: type the key next to the channel in
-  the Tuners tab and it comes out descrambled (TSDuck descrambler, key kept in a private
-  file, never on a command line).
-- **Older HDHomeRuns** (e.g. HDHR3, no HTTP streaming) as a tuner type, driven with
-  `hdhomerun_config` (package hdhomerun-config); picks a free tuner and releases it after.
-- **Freesat 7-day guide** (`"epg": "freesat"`, PIDs 3002/3003).
-- **Guide tuners:** "Guide from another tuner" (`epg_from`). On 28.2°E the week-long guides
-  are on one transponder each (Sky: 11778V, Freesat: 11426H); a guide tuner with no
-  channels borrows a free tuner on the box for under a minute every hour, and the other
-  tuners' channels get the week with their own now/next on top.
-- Checked against real 28.2°E broadcasts: Sky (100k+ programmes, 510 channels) and Freesat
-  (34k, 180 channels). Fixed Sky programmes that began the day before landing 30 hours
-  late, and compressed Freesat/Freeview HD text now decodes as UTF-8 (’, £, accents).
+- **Tuners are their own project now: [lulzytuner](https://github.com/lulzyboy/lulzytuner).** They'd outgrown being a part of
+  a playout server (TV guide off the air, Sky/Freeview lineups, BISS, older HDHomeRuns,
+  HTTP streams of their own). The Tuners tab and `lulzycast-tuners` are gone from here.
+  Updating doesn't stop your tuners: a 1.1 tuner service keeps running until you install
+  lulzytuner, which takes your settings over and switches it off. Channels reading tuner
+  channels from MediaMTX need no change.
+- **Start only when watched** (`on_demand`, per channel): runs only while someone's on its
+  HTTP link or connected on the shared SRT port, stops a minute after (like multiplexes).
 - **Picky sources:** per-channel tickboxes "Source allows only one connection" (no extra
   format checks from the playout or the panel; only the playout opens it) and "Read the
   source at normal speed" (ffmpeg `-re`).

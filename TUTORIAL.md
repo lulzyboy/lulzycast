@@ -224,9 +224,9 @@ every channel in it needs the same Transport stream ID.
 
 ### 4.8 tuners (optional)
 
-got a SAT>IP box or an HDHomeRun? the **Tuners** tab takes a whole multiplex off it and
-splits the channels out into MediaMTX, then you add them as channels like any other
-stream. all in [TUNERS.md](TUNERS.md).
+got a SAT>IP box or an HDHomeRun? install [lulzytuner](https://github.com/lulzyboy/lulzytuner) next to lulzycast. it takes
+whole multiplexes off the box and splits the channels out, then you add them here as
+channels like any other stream (its page shows the link to use for each one).
 
 ### 4.9 teletext (optional)
 

@@ -18,8 +18,8 @@ teletext, same as real telly.
   - **teletext**, the old-school kind. a TV guide on teletext, plus whatever pages you make
   - **a technical issues screen** that kicks in by itself if a stream drops
   - **a settings page** in your browser, so you set it all up there and not in config files
-- got a SAT>IP box or an HDHomeRun? it can take a whole multiplex off it and split it into
-  separate channels, so one tuner gives you every channel on it (see [TUNERS.md](TUNERS.md))
+- got a SAT>IP box or an HDHomeRun? that's [lulzytuner](https://github.com/lulzyboy/lulzytuner) now, its sister project:
+  it splits whole multiplexes into channels, and lulzycast takes them like any other stream
 - if something falls over it restarts itself, and it can ping you on Telegram
 
 ### what you need
@@ -74,7 +74,7 @@ is a few seconds of blip.
 
 - [TUTORIAL.md](TUTORIAL.md): setting up a new server step by step
 - [TELETEXT.md](TELETEXT.md): making your own teletext pages
-- [TUNERS.md](TUNERS.md): channels from a SAT>IP box or an HDHomeRun
+- [lulzytuner](https://github.com/lulzyboy/lulzytuner): channels from a SAT>IP box or an HDHomeRun (its own project since 1.2)
 
 ---
 
@@ -219,18 +219,17 @@ Remove a stream: `sudo lulzycastctl remove jazz --apply`, or set
 |------|------|
 | `/etc/lulzycast/channels.json` | **The only file you edit.** All channels and settings |
 | `/etc/lulzycast/channels.json.example` | Reference config shipped with the package |
-| `/etc/lulzycast/tuners.json` | SAT>IP / HDHomeRun tuners (Tuners tab, see TUNERS.md); run by `lulzycast-tuners` |
 | `/etc/lulzycast/teletext.t42` | Teletext page(s), 42-byte T42 packets; edit/replace any time, re-read within 2 s |
 | `/opt/lulzycast/bin/` | `lulzycastctl`, `run_channel.sh`, `run_srt.sh`, `run_udphttp.sh`, `epg_generator.py`, `fetcher.py`, `teletext.py`, `UdpServer` |
 | `/usr/local/bin/lulzycastctl` | symlink to the above |
-| `/etc/systemd/system/lulzycast-*.service`, `lulzycast.target` | units (`lulzycast-ts@<ch>`, `lulzycast-srt@<ch>`, `lulzycast-mux@<name>`, `lulzycast-muxd`, `lulzycast-srt-shared`, `lulzycast-epg`, `lulzycast-fetch`, `lulzycast-udphttp`, `lulzycast-tuners`) |
+| `/etc/systemd/system/lulzycast-*.service`, `lulzycast.target` | units (`lulzycast-ts@<ch>`, `lulzycast-srt@<ch>`, `lulzycast-mux@<name>`, `lulzycast-muxd`, `lulzycast-srt-shared`, `lulzycast-epg`, `lulzycast-fetch`, `lulzycast-udphttp`) |
 | `/etc/sysctl.d/90-lulzycast-udp.conf` | larger UDP receive buffers |
 | **Generated** (overwritten by `lulzycastctl apply`) | |
 | `/etc/nginx/conf.d/lulzycast-ts.conf` | `/ts/<ch>.ts` → multicast group map, per-IP limit zone |
 | `/etc/nginx/snippets/lulzycast-ts.conf` | `/ts/` and `/ts/playlist.m3u` locations (included from the site) |
 | `/var/lib/lulzycast/playlist.m3u` | M3U served at `/ts/playlist.m3u` |
 | `/var/lib/lulzycast/applied.json` | what `apply` last deployed (decides which channels to restart) |
-| `/run/lulzycast-ts/` | live SI tables from `epg_generator.py`: `<ch>_nit.xml`, `tdt_tot.xml`, `eit_<ch>/schedule.xml` (EIT schedule), `<ch>_pf.bin` (EIT present/following, view with `tstabcomp -d`), `pf_versions.json`, `teletext_guide.t42` (rendered guide pages), `srt_clients.json` (shared-port operators), `tuners_status.json`; plus `<ch>_http.fifo`, `<ch>_teletext.fifo` |
+| `/run/lulzycast-ts/` | live SI tables from `epg_generator.py`: `<ch>_nit.xml`, `tdt_tot.xml`, `eit_<ch>/schedule.xml` (EIT schedule), `<ch>_pf.bin` (EIT present/following, view with `tstabcomp -d`), `pf_versions.json`, `teletext_guide.t42` (rendered guide pages), `srt_clients.json` (shared-port operators); plus `<ch>_http.fifo`, `<ch>_teletext.fifo` |
 | **Inputs** (paths set in channels.json) | |
 | `epg_xml` (default `/var/lib/lulzycast/epg.xml`) | XMLTV guide, downloaded from `epg_url` by lulzycast-fetch; changes picked up within ~2 s |
 | `nowplaying_file` per channel | current song title, downloaded from `nowplaying_url` by lulzycast-fetch |
@@ -480,6 +479,12 @@ copied as it arrives: the channel's resolution, frame rate and codec are the sou
 | YouTube | `https://www.youtube.com/@channel/live` (or `ytdlp:<url>`) | via yt-dlp + quickjs; `#720` limits the height |
 | Twitch, Dailymotion, Kick, ... | `https://www.twitch.tv/name` (or `streamlink:<url>`) | via streamlink; `#720p` picks a quality |
 | Plain HTTP stream via streamlink | `streamlink:httpstream://https://example.com/stream` | streamlink fetches it and buffers it for ffmpeg |
+| A tuner channel | `http://<lulzytuner>:8091/tv/one_hd.ts` | from [lulzytuner](https://github.com/lulzyboy/lulzytuner); its guide is `/guide.xml` there, EPG channel id = the stream name |
+
+**Start only when watched** (`on_demand`, a tickbox on the channel): the channel only runs
+while someone's watching its HTTP link or is connected to it on the shared SRT port, and
+stops a minute after the last one leaves (like multiplexes). its own SRT port isn't used.
+with a lulzytuner channel set to "Only when watched" as the source, that also frees the tuner.
 
 **Picky sources** (two tickboxes on the channel in the panel). *Source allows only one
 connection* (`source_one_connection`): normally the playout and the panel also open the
@@ -567,7 +572,7 @@ Notes:
 ## Uninstall
 
 ```sh
-sudo systemctl disable --now lulzycast.target 'lulzycast-ts@*' 'lulzycast-srt@*' lulzycast-srt-shared lulzycast-epg lulzycast-fetch lulzycast-udphttp lulzycast-tuners lulzycast-web lulzycast-monitor lulzycast-muxd 'lulzycast-mux@*'
+sudo systemctl disable --now lulzycast.target 'lulzycast-ts@*' 'lulzycast-srt@*' lulzycast-srt-shared lulzycast-epg lulzycast-fetch lulzycast-udphttp lulzycast-web lulzycast-monitor lulzycast-muxd 'lulzycast-mux@*'
 # remove the `include snippets/lulzycast-ts.conf;` line from the nginx site, then:
 sudo rm -rf /opt/lulzycast /var/lib/lulzycast /usr/local/bin/lulzycastctl \
   /etc/nginx/conf.d/lulzycast-ts.conf /etc/nginx/snippets/lulzycast-ts.conf \
@@ -579,7 +584,4 @@ sudo systemctl daemon-reload && sudo nginx -t && sudo systemctl reload nginx
 ## Licence
 
 MIT: see `LICENSE`. The relay in `udpserver/` is by Rajko Stojadinovic, also MIT
-(`udpserver/LICENSE`). TSDuck, downloaded by the installer, is BSD-2-Clause. The TV
-guide decoding tables the installer downloads into `/opt/lulzycast/share/epg` (for
-Freeview HD and Sky guides off tuners) are from tvheadend, GPL-3.0; they're data files
-read at run time and aren't part of this repo.
+(`udpserver/LICENSE`). TSDuck, downloaded by the installer, is BSD-2-Clause.

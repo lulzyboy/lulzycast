@@ -41,8 +41,6 @@ ETC = os.path.dirname(CONFIG)
 WEB_CONF = os.path.join(ETC, "web.conf")
 ALERTS_FILE = os.environ.get("LULZYCAST_ALERTS", os.path.join(ETC, "alerts.conf"))
 BIN = os.path.dirname(os.path.realpath(__file__))
-sys.path.insert(0, BIN)
-import tuners as tunerlib  # noqa: E402  (SAT>IP / HDHomeRun tuners, tuners.json)
 
 
 def _load_valid_source():
@@ -611,15 +609,6 @@ class Handler(BaseHTTPRequestHandler):
             "Set-Cookie": f"vsess={token}; Max-Age={SESSION_HOURS * 3600}; Path=/; HttpOnly; SameSite=Strict"})
 
     def api_get(self, path, q):
-        if path == "/api/tuners":
-            try:
-                with open(os.path.join(load_raw().get("runtime_dir", "/run/lulzycast-ts"), "tuners_status.json")) as f:
-                    st = json.load(f)
-            except (OSError, ValueError):
-                st = {}
-            cfg = tunerlib.load()
-            return self.send(200, {"config": cfg, "status": st, "groups": tunerlib.groups(cfg),
-                                   "output_default": tunerlib.DEFAULT_OUTPUT})
         if path == "/api/state":
             raw = load_raw()
             code, plan = run([CTL, "plan"])
@@ -747,28 +736,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, with_draft(draft, go))
         if path == "/api/probe":
             return self.send(200, probe_url(body.get("url", "").strip()))
-        if path == "/api/tuners":
-            cfg = body.get("config")
-            try:
-                cfg = tunerlib.check(cfg)
-            except (tunerlib.ConfigError, TypeError, ValueError, AttributeError, KeyError) as e:
-                return self.send(200, {"ok": False, "error": str(e)})
-            write_private(tunerlib.CONFIG, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
-            log(f"{self.client_address[0]} saved the tuners")
-            return self.send(200, {"ok": True, "config": cfg})
-        if path == "/api/tuners/scan":
-            if body.get("spec"):
-                args = ["--spec", json.dumps(body["spec"])]
-            elif re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", str(body.get("tuner", ""))):
-                args = [body["tuner"]]
-            else:
-                return self.send(400, {"error": "tuner or spec needed"})
-            try:
-                code, out = run([sys.executable, os.path.join(BIN, "tuners.py"), "scan", *args, "--json"], timeout=60)
-                line = next(l for l in out.splitlines() if l.startswith('{"ok"'))
-                return self.send(200, json.loads(line))
-            except (subprocess.TimeoutExpired, ValueError, StopIteration):
-                return self.send(200, {"ok": False, "error": "the scan didn't finish"})
         if path == "/api/restart":
             ch = body.get("channel", "")
             if ch not in load_raw().get("channels", {}):
