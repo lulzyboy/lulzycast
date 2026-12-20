@@ -22,6 +22,7 @@ import codecs, datetime, json, os, re, sys, unicodedata
 from xml.sax.saxutils import escape, quoteattr
 
 EIT_PID = 0x12
+FREESAT_PIDS = (3002, 3003)   # Freesat's own EIT (now/next, schedule): standard tables, own PIDs
 
 # ------------------------------------------------------------------ TS -> sections
 
@@ -224,7 +225,14 @@ def text(b):
             if not d:
                 return ""                                 # can't read it: leave it out
             raw = d(b[2:])
-            return text(raw) if raw and raw[0] != 0x1F else ""
+            if not raw or raw[0] == 0x1F:
+                return ""
+            if raw[0] < 0x20:
+                return text(raw)                          # names its own character set
+            try:
+                s = bytes(raw).decode("utf-8")            # Freesat/Freeview HD send UTF-8 here
+            except UnicodeDecodeError:
+                return text(raw)
         else:
             s = _iso6937(b[1:])
     except (LookupError, ValueError):
@@ -336,12 +344,12 @@ def _charset_lead(b):
     return b[:1]
 
 
-def read_eit(path, want=None):
+def read_eit(path, want=None, pids=None):
     """All events in a capture: {(onid, tsid, sid): {event_id: event}}, the services
     that sent a schedule (table 0x50+, not just now/next), and the (onid, tsid) of
     this multiplex itself (from the "actual" tables)."""
     out, sched, actual = {}, set(), set()
-    for _, sec in sections(path, {EIT_PID}):
+    for _, sec in sections(path, set(pids or (EIT_PID,))):
         if not 0x4E <= sec[0] <= 0x6F or len(sec) < 18:
             continue
         tid = sec[0]
@@ -478,7 +486,13 @@ def read_opentv(path, provider, want, tables=TABLES_DIR):
                 body = recs[j + 2:j + 2 + ln]
                 j += 2 + ln
                 if tag == 0xB5 and len(body) >= 7:        # title: start, duration, genre, text
-                    e["start"] = base + datetime.timedelta(seconds=((body[0] << 9) | (body[1] << 1)))
+                    # start: seconds from the section's midnight in 17 bits, wrapped below
+                    # zero for a programme that began the day before (e.g. 23:34 Saturday
+                    # in Sunday's table comes as 35:59)
+                    st = (body[0] << 9) | (body[1] << 1)
+                    if st >= 86400:
+                        st -= 1 << 17
+                    e["start"] = base + datetime.timedelta(seconds=st)
                     e["stop"] = e["start"] + datetime.timedelta(seconds=((body[2] << 9) | (body[3] << 1)))
                     g = gmap[body[4]] if body[4] < len(gmap) else 0
                     if GENRES.get(g >> 4):
@@ -594,23 +608,23 @@ def main():
         return
     ap = argparse.ArgumentParser(description="list the guide in a capture")
     ap.add_argument("capture")
-    ap.add_argument("--provider", choices=sorted(OPENTV))
+    ap.add_argument("--provider", choices=sorted(OPENTV) + ["freesat"])
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     if not load_tables():
         print(f"(no decoding tables in {TABLES_DIR}: compressed text is left out)", file=sys.stderr)
-    if a.provider:
+    if a.provider in OPENTV:
         chans = opentv_channels(a.capture)
         got, _ = read_opentv(a.capture, a.provider, set(chans))
         print(f"{len(chans)} services in the channel map, {len(got)} with events")
         for sid in sorted(got)[:30]:
-            v = got[sid]
+            v = sorted(got[sid], key=lambda e: e["start"])
             print(f"service {sid} (channel {chans[sid]}): {len(v)} events, "
                   f"{v[0]['start']:%a %H:%M} to {v[-1]['stop']:%a %H:%M}")
             for e in v[:2]:
                 print(f"   {e['start']:%a %H:%M}-{e['stop']:%H:%M}  {e['title']}  | {e.get('desc', '')[:70]}")
         return
-    ev, sched, _ = read_eit(a.capture)
+    ev, sched, _ = read_eit(a.capture, pids=(EIT_PID, *FREESAT_PIDS) if a.provider == "freesat" else None)
     if a.json:
         print(json.dumps({f"{k[0]}.{k[1]}.{k[2]}": to_json(sorted(v.values(), key=lambda e: e["start"]))
                           for k, v in ev.items()}, ensure_ascii=False, indent=1))

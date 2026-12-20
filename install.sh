@@ -93,7 +93,7 @@ fingerprints() {
   echo "muxd=$(fp "$B/muxd.py" "$U/lulzycast-muxd.service")"
   echo "monitor=$(fp "$B/monitor.py" "$U/lulzycast-monitor.service")"
   echo "tuners=$(fp "$B/tuners.py" "$B/dvb_epg.py" "$U/lulzycast-tuners.service")"
-  echo "web=$(fp "$B/webui.py" "$B/tuners.py" "$B/dvb_epg.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
+  echo "web=$(fp "$B/webui.py" "$B/lulzycastctl" "$B/tuners.py" "$B/dvb_epg.py" "$B/web/index.html" "$B/web/app.js" "$B/web/app.css" "$U/lulzycast-web.service")"
 }
 declare -A before after
 while IFS='=' read -r k v; do before[$k]="$v"; done < <(fingerprints)

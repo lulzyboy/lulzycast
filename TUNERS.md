@@ -78,12 +78,33 @@ pick which guide in the tuner's **TV guide** setting:
 - **standard**: the normal DVB guide. Freeview (8 days), most satellite channels and
   cable. some only send now/next, some a week or more
 - **Sky UK 7-day (28.2°E)**: Sky's own guide, the full 7 days with descriptions, plus
-  the standard now/next on top. use it on tuners on Sky transponders. not every
-  transponder carries Sky's guide data: if the Tuners tab says nothing came through, try
-  the tuner on another Sky transponder
+  the standard now/next on top. it's only on some Sky transponders (11778V has it), so
+  most of the time you want it from a guide tuner, see below
+- **Freesat 7-day (28.2°E)**: Freesat's guide, 7 days for the free channels on 28.2°E.
+  only on Freesat's own transponders (11426H has it), so same again, see below
 - **off**
 
 the first read is about 15 seconds after the tuner starts, and takes 2 to 4 minutes.
+
+### a guide tuner (Sky and Freesat)
+
+on 28.2°E most transponders only send now/next for their own channels. the week-long
+guides are on one transponder each. so:
+
+1. **Add a tuner** on the guide transponder, e.g. `astra_guide` on 11778V (DVB-S, 27500,
+   2/3) with **TV guide** set to **Sky UK 7-day**. for Freesat: 11426H, **Freesat 7-day**.
+   don't tick any channels on it
+2. on your other tuners set **Guide from another tuner** to `astra_guide`
+3. **Save**
+
+the guide tuner doesn't keep a tuner for itself. about once an hour it borrows a free
+tuner on the box for under a minute, reads the guide and lets it go. if every tuner's in
+use at that moment it says so on the Tuners tab and tries again 10 minutes later. if you
+do tick channels on it, it just reads the guide while it's on anyway.
+
+your channels keep `tuner://<their own tuner>` as the EPG source, nothing to change
+there. they get the week from the guide tuner, with their own transponder's now/next on
+top (that's always the most up to date).
 
 Freeview HD and Sky squash their guide text, and the tables to unsquash it come from
 another project (tvheadend, GPL licence), so they're not in lulzycast itself. install.sh
@@ -136,7 +157,7 @@ from the command line:
 python3 /opt/lulzycast/bin/tuners.py scan astra_11494h     # list the channels on a tuner
 python3 /opt/lulzycast/bin/tuners.py check                  # check tuners.json
 python3 /opt/lulzycast/bin/tuners.py capture-guide bbc_mux  # save 5 minutes of its guide data to a file
-python3 /opt/lulzycast/bin/dvb_epg.py guide-bbc_mux-*.ts    # what's in it (add --provider sky_uk for Sky's)
+python3 /opt/lulzycast/bin/dvb_epg.py guide-bbc_mux-*.ts    # what's in it (--provider sky_uk / freesat for those)
 ```
 
 the guide: each tuner's is kept in `/var/lib/lulzycast/tuner_epg/<tuner>.json` (so it
@@ -147,13 +168,23 @@ folder.
   every DVB character table, Huffman-compressed text (EN 300 468 encodings 1 and 2, as on
   Freeview HD and Freesat), short and extended descriptions, genre and age rating
 - **sky_uk** reads OpenTV: the channel map from the BAT (PID 0x11, descriptor 0xB1),
-  titles from PIDs 0x30-0x37 and summaries from 0x40-0x47, plus EIT for now/next
+  titles from PIDs 0x30-0x37 and summaries from 0x40-0x47, plus EIT for now/next.
+  start times are 17 bits from the table's midnight, wrapping below zero for programmes
+  that began the day before
+- **freesat** reads standard EIT tables on Freesat's PIDs 3002/3003 (plus 0x12). the
+  Huffman-compressed text decodes to UTF-8
+- `"epg_from": "<tuner>"`: the source tuner also reads the guide for those tuners'
+  channels and keeps it in `tuner_epg/<source>.shared.json`; each one merges it with its
+  own EIT (last own read kept in `tuner_epg/<tuner>.own.json`) and rewrites its XMLTV as
+  soon as the shared file changes. a source with no ticked channels captures straight off
+  the box (`-I fork ffmpeg` / `-I http`), 45-60 s every hour
 - the decoding tables are in `/opt/lulzycast/share/epg` (`dvb_epg.py fetch-tables <dir>`
   downloads them, `SOURCE.txt` says from where)
 - more OpenTV providers (Sky Italia, Sky NZ, ...) are an entry in `OPENTV` in
   `dvb_epg.py` plus their tables; other systems would be another reader next to it
 
-`"epg": "dvb"`, `"sky_uk"` or `"off"` on a tuner in tuners.json.
+`"epg": "dvb"`, `"sky_uk"`, `"freesat"` or `"off"` on a tuner in tuners.json, and
+`"epg_from": "<tuner>"` to take the week from another one.
 
 a scan of a tuner that's already running reads what's already coming in, so it doesn't
 take a second tuner on the box.

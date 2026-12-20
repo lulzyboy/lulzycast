@@ -673,7 +673,7 @@ function pageTuners() {
           h("td", { class: "muted", style: "font-size:12px" }, on && e.cfg && e.cfg.name ? [
             h("div", {}, `srt://${outHost()}:8890?streamid=read:${e.cfg.name}&mode=caller`),
             a0 && a0 !== "aac" ? h("div", {}, `Source audio: ${a0}`) : null,
-            t.epg !== "off" ? h("div", {}, `EPG source: tuner://${tid}, EPG channel id: ${e.cfg.name}` +
+            (t.epg !== "off" || t.epg_from) ? h("div", {}, `EPG source: tuner://${tid}, EPG channel id: ${e.cfg.name}` +
               (gs.events && gs.events[e.sid] !== undefined ? ` (${gs.events[e.sid]} programmes)` : "")) : null] : ""));
       });
       return h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "On"), h("th", {}, "ID"), h("th", {}, "Channel"), h("th", {}, "Video"), h("th", {}, "Audio"),
@@ -700,14 +700,31 @@ function pageTuners() {
         h("div", { class: "grid" },
           lab("Type", sel(t, "type", [["satip", "SAT>IP box"], ["hdhomerun", "HDHomeRun"], ["url", "Other (URL)"]], "satip")),
           ...tuningFields(t),
-          lab("TV guide", sel(t, "epg", [["dvb", "standard (Freeview, most satellite, cable)"], ["sky_uk", "Sky UK 7-day (28.2°E)"], ["off", "off"]], "dvb"),
-            ts && ts.epg && ts.epg.at ? `last read ${new Date(ts.epg.at * 1000).toLocaleTimeString()}` +
-              (ts.epg.error ? `: ${ts.epg.error}` : ts.epg.schedule ? ", full schedule" : ", now/next only") : "read every 15 minutes while the tuner's on"),
+          lab("TV guide", sel(t, "epg", [["dvb", "standard (Freeview, most satellite, cable)"], ["sky_uk", "Sky UK 7-day (28.2°E)"],
+            ["freesat", "Freesat 7-day (28.2°E)"], ["off", "off"]], "dvb"), guideNote(tid, t, ts)),
+          lab("Guide from another tuner", (() => {
+            const others = Object.keys(cfg.tuners).filter((x) => x !== tid && !cfg.tuners[x].epg_from && cfg.tuners[x].epg !== "off").sort();
+            return h("select", { onchange: (e) => { if (e.target.value) t.epg_from = e.target.value; else delete t.epg_from; touch(); draw(); } },
+              h("option", { value: "" }, "no"), ...others.map((x) => h("option", { value: x, selected: t.epg_from === x }, x)),
+              t.epg_from && !others.includes(t.epg_from) ? h("option", { value: t.epg_from, selected: true }, t.epg_from + " (can't be used)") : null);
+          })(), "e.g. the Sky 7-day guide is only on 11778V: add a tuner on 11778V with Sky UK, no channels ticked, and pick it here"),
           lab("On", h("input", { type: "checkbox", checked: t.enabled !== false, onchange: (e) => { t.enabled = e.target.checked; touch(); } }))),
         h("div", { class: "row", style: "margin:8px 0" }, scanBtn, scanOut,
           sc ? h("span", { class: "muted" }, ` ${sc.services.length} channels, ${(sc.bitrate / 1e6).toFixed(1)} Mb/s`) : null,
           h("button", { class: "b sm", style: "margin-left:auto", onclick: () => { delete cfg.tuners[tid]; touch(); draw(); } }, "Remove tuner")),
         svcTable(tid, t));
+    }
+
+    function guideNote(tid, t, ts) {
+      const g = ts && ts.epg;
+      const guideOnly = !Object.values(t.services || {}).some((s) => s.enabled !== false);
+      const users = Object.keys(cfg.tuners).filter((x) => cfg.tuners[x].epg_from === tid);
+      if (!g || !g.at) {
+        if (guideOnly && users.length) return `no channels ticked: borrows a free tuner on the box for about a minute every hour, for ${users.join(", ")}`;
+        return "read every 15 minutes while the tuner's on";
+      }
+      return `last read ${new Date(g.at * 1000).toLocaleTimeString()}` + (g.borrowed ? " (borrowed a free tuner)" : "") +
+        (g.error ? `: ${g.error}` : (g.schedule ? ", full schedule" : ", now/next only") + (g.for ? `, for ${g.for.join(", ")}` : ""));
     }
 
     function draw() { list.replaceChildren(...Object.keys(cfg.tuners).sort().map(tunerCard)); }

@@ -35,14 +35,18 @@ GROUP_BASE = "239.27.8."
 DEFAULT_OUTPUT = "srt://127.0.0.1:8890?streamid=publish:{name}"
 TYPES = ("satip", "hdhomerun", "url")
 STATE_DIR = os.environ.get("LULZYCAST_STATE", "/var/lib/lulzycast")
-EPG_EVERY = 15 * 60        # read the guide off each tuner this often (seconds)
+EPG_EVERY = 15 * 60        # read the guide off each running tuner this often (seconds)
+EPG_BORROW_EVERY = 60 * 60 # a guide-only tuner borrows a free tuner on the box this often
 # Guide modes: what to capture, and for how long (enough for the whole guide to go round
-# once). "dvb" is standard EIT; the others are OpenTV providers in dvb_epg.OPENTV, read
-# together with EIT (now/next from EIT wins over the OpenTV copy).
-EPG_SECONDS = {"dvb": 150, **{k: 240 for k in dvb_epg.OPENTV}}
-EPG_PIDS = {"dvb": [0x12],
+# once; measured on 28.2E: Sky's titles all arrive in ~10 s, Freesat's in ~30 s).
+# "dvb" is standard EIT, "freesat" Freesat's own EIT PIDs; the others are OpenTV
+# providers in dvb_epg.OPENTV. All are read together with the standard EIT, whose
+# now/next wins over the other copy.
+EPG_SECONDS = {"dvb": 150, "freesat": 120, **{k: 240 for k in dvb_epg.OPENTV}}
+EPG_BORROW_SECONDS = {"dvb": 60, "freesat": 60, **{k: 45 for k in dvb_epg.OPENTV}}
+EPG_PIDS = {"dvb": [0x12], "freesat": [0x12, *dvb_epg.FREESAT_PIDS],
             **{k: [dvb_epg.BAT_PID, 0x12, *p["titles"], *p["summaries"]] for k, p in dvb_epg.OPENTV.items()}}
-EPG_MODES = ("dvb", *dvb_epg.OPENTV, "off")
+EPG_MODES = ("dvb", "freesat", *dvb_epg.OPENTV, "off")
 LIVE = ["--realtime", "--initial-input-packets", "100"]   # live input: start at once, no big initial load
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -132,6 +136,15 @@ def check(cfg):
             raise ConfigError(f"{tid}: url must start with http://, https://, satip:// or rtsp://")
         if t.get("epg", "dvb") not in EPG_MODES:
             raise ConfigError(f"{tid}: epg must be one of {', '.join(EPG_MODES)}")
+        src = t.get("epg_from")
+        if src is not None:
+            st = tuners.get(src) if isinstance(src, str) else None
+            if not isinstance(st, dict) or src == tid:
+                raise ConfigError(f"{tid}: epg_from must name another tuner")
+            if st.get("epg_from"):
+                raise ConfigError(f"{tid}: epg_from '{src}' gets its own guide from another tuner; point at that one")
+            if st.get("epg", "dvb") == "off":
+                raise ConfigError(f"{tid}: epg_from '{src}' has its TV guide turned off")
         if t.get("mcast") and not re.fullmatch(r"239\.27\.8\.\d{1,3}:5000", t["mcast"]):
             raise ConfigError(f"{tid}: mcast must be 239.27.8.N:5000")
         for sid, s in (t.get("services") or {}).items():
@@ -281,27 +294,44 @@ class Proc:
 
 
 class Guide:
-    """Reads the TV guide off one running tuner every EPG_EVERY seconds (a short tsp
-    capture of the guide PIDs), keeps what it has learnt in STATE_DIR/tuner_epg/<id>.json
-    and writes XMLTV for the ticked channels to epg_path(<id>)."""
+    """The TV guide of one tuner. Every EPG_EVERY seconds while the tuner runs, a short tsp
+    capture of its guide PIDs is read; what has been learnt is kept in
+    STATE_DIR/tuner_epg/<id>.json and written as XMLTV for its ticked channels to
+    epg_path(<id>).
+
+    A tuner can also be the guide source of others ("epg_from"): e.g. on 28.2E the Sky
+    7-day guide is only on 11778V, while the channels are spread over many transponders.
+    The guide events of the other tuners' channels are then kept in
+    STATE_DIR/tuner_epg/<id>.shared.json, and those tuners lay their own now/next over
+    them. A source tuner with no channels of its own doesn't hold a tuner: every
+    EPG_BORROW_EVERY seconds it borrows a free one on the box for a short capture."""
 
     def __init__(self, tid):
         self.tid = tid
         self.p = None
         self.cap = None
+        self.borrowed = False
         self.next = time.time() + 15          # let the tuner settle first
+        self.shared_seen = None
         self.status = {}
 
-    def state_path(self):
-        return os.path.join(STATE_DIR, "tuner_epg", f"{self.tid}.json")
+    def state_path(self, kind=""):
+        return os.path.join(STATE_DIR, "tuner_epg", f"{self.tid}{kind}.json")
 
     def stop(self):
+        if self.p:
+            try:                                  # the whole group: a borrowed capture's ffmpeg too
+                os.killpg(self.p.pid, signal.SIGTERM)
+            except OSError:
+                pass
         if self.p and self.p.poll() is None:
-            self.p.terminate()
             try:
                 self.p.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                self.p.kill()
+                try:
+                    os.killpg(self.p.pid, signal.SIGKILL)
+                except OSError:
+                    self.p.kill()
         self.p = None
         if self.cap:
             try:
@@ -310,8 +340,15 @@ class Guide:
                 pass
             self.cap = None
 
-    def tick(self, now, t, running):
-        if not running or t.get("epg", "dvb") == "off":
+    def tick(self, now, t, running, users, cfg):
+        """users: {tuner id: tuner} of the running tuners that take their guide from this one."""
+        mode = t.get("epg", "dvb")
+        own = running and bool(svcs_of(t))
+        # borrow only for a guide-only tuner; one with channels waits until it's running
+        reads = mode != "off" and t.get("enabled", True) and (own or bool(users) and not svcs_of(t))
+        if t.get("epg_from") and own and not self.p:
+            self.from_shared(t, now)              # the source tuner has read its guide again
+        if not reads:
             if self.p:
                 self.stop()
             self.next = max(self.next, now + 15)
@@ -320,7 +357,7 @@ class Guide:
             if self.p.poll() is None:
                 return
             try:
-                self.finish(t, now)
+                self.finish(t, now, users, cfg)
             except Exception as exc:          # a bad capture must never stop the tuners
                 log(f"tuners: {self.tid}: reading the guide failed: {exc}")
                 self.status = {"at": int(now), "error": str(exc)[:200]}
@@ -329,63 +366,127 @@ class Guide:
         elif now >= self.next:
             fd, self.cap = tempfile.mkstemp(prefix=f"lulzycast-epg-{self.tid}-", suffix=".ts")
             os.close(fd)
-            mode = t.get("epg", "dvb")
             pids = [str(p) for p in EPG_PIDS[mode]]
-            cmd = ["tsp", *LIVE, *mcast_in(t["mcast"]), "-P", "filter", *[a for p in pids for a in ("--pid", p)],
-                   "-P", "until", "--seconds", str(EPG_SECONDS[mode]), "-O", "file", self.cap]
+            # running: listen to its multicast; not running: borrow a free tuner briefly
+            self.borrowed = not running
+            src = input_args(t) if self.borrowed else mcast_in(t["mcast"])
+            secs = EPG_BORROW_SECONDS[mode] if self.borrowed else EPG_SECONDS[mode]
+            cmd = ["tsp", *LIVE, *src, "-P", "filter", *[a for p in pids for a in ("--pid", p)],
+                   "-P", "until", "--seconds", str(secs), "-O", "file", self.cap]
             self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, start_new_session=True)
 
-    def finish(self, t, now):
+    def load(self, kind=""):
+        try:
+            with open(self.state_path(kind), encoding="utf-8") as f:
+                return {k: dvb_epg.from_json(v) for k, v in json.load(f).items()}
+        except (OSError, ValueError, KeyError):
+            return {}
+
+    def save(self, state, kind=""):
+        path = self.state_path(kind)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({k: dvb_epg.to_json(v) for k, v in state.items()}, f, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+
+    def shared_from(self, t):
+        """The source tuner's guide for our channels ({sid: [events]}), or {}."""
+        src = t.get("epg_from")
+        return Guide(src).load(".shared") if src else {}
+
+    def from_shared(self, t, now):
+        """Rewrite the XMLTV whenever the source tuner's guide changes."""
+        try:
+            m = os.path.getmtime(Guide(t["epg_from"]).state_path(".shared"))
+        except OSError:
+            return
+        if m != self.shared_seen:
+            self.shared_seen = m
+            self.write(t, now, None, set(), {})
+
+    def finish(self, t, now, users, cfg):
         mode = t.get("epg", "dvb")
-        svcs = {sid: s for sid, s in (t.get("services") or {}).items() if s.get("enabled", True)}
-        want = {int(s) for s in svcs}
+        svcs = svcs_of(t) if not self.borrowed else {}
+        want = {int(s) for s in svcs} | {int(s) for u in users.values() for s in svcs_of(u)}
         tables = dvb_epg.load_tables()
-        found, sched, actual = dvb_epg.read_eit(self.cap, want)
+        found, sched, actual = dvb_epg.read_eit(self.cap, want, EPG_PIDS[mode] if mode == "freesat" else None)
         otv, otv_err = {}, None
         if mode in dvb_epg.OPENTV:
             try:
                 otv, _ = dvb_epg.read_opentv(self.cap, mode, want)
             except OSError:
                 otv_err = f"the {dvb_epg.OPENTV[mode]['name']} decoding tables aren't installed: re-run install.sh"
+        got = sum(len(v) for k, v in found.items() if k[2] in want) + sum(len(v) for v in otv.values())
+        if users:
+            # what the other tuners' channels need from here (their own now/next goes on top)
+            utc = datetime.datetime.now(datetime.timezone.utc)
+            shared, old = {}, self.load(".shared")
+            for sid in sorted({s for u in users.values() for s in svcs_of(u)}, key=int):
+                new = dvb_epg.for_service(found, actual, int(sid))
+                if otv.get(int(sid)):
+                    new = dvb_epg.merge(otv[int(sid)], new, utc)
+                shared[sid] = dvb_epg.merge(old.get(sid, []), new, utc)
+            self.save(shared, ".shared")
+        counts = self.write(t, now, found, actual, otv) if svcs else {}
+        self.status = {"at": int(now), "events": counts, "heard": got,
+                       "schedule": bool(otv) or any(k[2] in want for k in sched)}
+        if users:
+            self.status["for"] = sorted(users)
+        if self.borrowed:
+            self.status["borrowed"] = True
+        if otv_err:
+            self.status["error"] = otv_err
+        elif not got:
+            if self.borrowed and os.path.getsize(self.cap) == 0:
+                self.status["error"] = "couldn't get a free tuner on the box (all busy?); trying again in 10 minutes"
+            else:
+                self.status["error"] = ("nothing for the ticked channels in the guide data here" if sched or actual or otv
+                                        else "no guide data on this multiplex (yet)")
+        elif not tables:
+            self.status["note"] = "decoding tables not installed: compressed text (e.g. Freeview HD) is left out"
+        every = EPG_BORROW_EVERY if self.borrowed else EPG_EVERY
+        self.next = now + (every if got else 300 if not self.borrowed else 600)
+        log(f"tuners: {self.tid}: guide read{' (borrowed a tuner)' if self.borrowed else ''}, {got} events heard" +
+            (f", for {', '.join(sorted(users))}" if users else "") +
+            "".join(f", {svcs[k]['name']} {n}" for k, n in counts.items()))
+
+    def write(self, t, now, found, actual, otv):
+        """Merge what was just read (+ the source tuner's guide) into our state and write
+        the XMLTV for our ticked channels. found=None: nothing new read here, only the
+        source tuner's guide changed (our last own read is kept in <id>.own.json, so it
+        still goes on top). Returns {sid: number of events}."""
+        svcs = svcs_of(t)
         utc = datetime.datetime.now(datetime.timezone.utc)
-        try:
-            with open(self.state_path(), encoding="utf-8") as f:
-                state = {k: dvb_epg.from_json(v) for k, v in json.load(f).items()}
-        except (OSError, ValueError, KeyError):
-            state = {}
+        state, extra = self.load(), self.shared_from(t)
+        mine = self.load(".own") if t.get("epg_from") else {}
         counts, chans = {}, []
         for sid, s in sorted(svcs.items(), key=lambda x: int(x[0])):
-            new = dvb_epg.for_service(found, actual, int(sid))
-            if otv.get(int(sid)):
-                new = dvb_epg.merge(otv[int(sid)], new, utc)     # EIT now/next over OpenTV
+            if found is None:
+                new = mine.get(sid, [])
+            else:
+                new = dvb_epg.for_service(found, actual, int(sid))
+                if otv.get(int(sid)):
+                    new = dvb_epg.merge(otv[int(sid)], new, utc)     # EIT now/next over OpenTV
+                mine[sid] = new
+            if extra.get(sid):
+                new = dvb_epg.merge(extra[sid], new, utc)        # ours over the source tuner's
             state[sid] = dvb_epg.merge(state.get(sid, []), new, utc)
             counts[sid] = len(state[sid])
             chans.append((s["name"], s.get("title") or s["name"], state[sid]))
-        state = {k: v for k, v in state.items() if k in svcs}
-        os.makedirs(os.path.dirname(self.state_path()), exist_ok=True)
-        with open(self.state_path() + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({k: dvb_epg.to_json(v) for k, v in state.items()}, f, ensure_ascii=False)
-        os.replace(self.state_path() + ".tmp", self.state_path())
+        self.save({k: v for k, v in state.items() if k in svcs})
+        if t.get("epg_from"):
+            self.save({k: v for k, v in mine.items() if k in svcs}, ".own")
         out = epg_path(self.tid)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out + ".tmp", "w", encoding="utf-8") as f:
             f.write(dvb_epg.xmltv(chans))
         os.replace(out + ".tmp", out)
-        got = sum(len(v) for v in found.values()) + sum(len(v) for v in otv.values())
-        self.status = {"at": int(now), "events": counts,
-                       "schedule": bool(otv) or any(k[2] in want for k in sched),
-                       "heard": got}
-        if otv_err:
-            self.status["error"] = otv_err
-        elif not got:
-            self.status["error"] = ("nothing for the ticked channels in the guide data here" if sched or actual
-                                    else "no guide data on this multiplex (yet)")
-        elif not tables:
-            self.status["note"] = "decoding tables not installed: compressed text (e.g. Freeview HD) is left out"
-        self.next = now + (EPG_EVERY if got else 300)
-        log(f"tuners: {self.tid}: guide read, {got} events heard, " +
-            ", ".join(f"{svcs[k]['name']} {n}" for k, n in counts.items()))
+        return counts
+
+
+def svcs_of(t):
+    return {sid: s for sid, s in (t.get("services") or {}).items() if s.get("enabled", True)}
 
 
 def run_service():
@@ -422,10 +523,14 @@ def run_service():
             p.tick(now)
         for tid in set(guides) - set(cfg.get("tuners", {})):
             guides.pop(tid).stop()
-        for tid, t in cfg.get("tuners", {}).items():
+        tuners = cfg.get("tuners", {})
+        up = {}
+        for tid in tuners:
             tp = procs.get(f"tuner:{tid}")
-            up = bool(tp and tp.p and tp.p.poll() is None and tp.since and now - tp.since > 10)
-            guides.setdefault(tid, Guide(tid)).tick(now, t, up)
+            up[tid] = bool(tp and tp.p and tp.p.poll() is None and tp.since and now - tp.since > 10)
+        for tid, t in tuners.items():
+            users = {u: ut for u, ut in tuners.items() if ut.get("epg_from") == tid and up[u] and svcs_of(ut)}
+            guides.setdefault(tid, Guide(tid)).tick(now, t, up[tid], users, cfg)
         st = {"updated": int(now), "tuners": {}}
         for tid, t in cfg.get("tuners", {}).items():
             tp = procs.get(f"tuner:{tid}")

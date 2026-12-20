@@ -8,6 +8,14 @@
 - Reads standard DVB EIT, including Freeview HD/Freesat compressed text, and Sky UK's
   OpenTV 7-day guide (`"epg": "sky_uk"`). The decoding tables are downloaded at install
   from tvheadend (GPL, pinned version), not shipped in this repo.
+- **Freesat 7-day guide** (`"epg": "freesat"`, PIDs 3002/3003).
+- **Guide tuners:** "Guide from another tuner" (`epg_from`). On 28.2°E the week-long guides
+  are on one transponder each (Sky: 11778V, Freesat: 11426H); a guide tuner with no
+  channels borrows a free tuner on the box for under a minute every hour, and the other
+  tuners' channels get the week with their own now/next on top.
+- Checked against real 28.2°E broadcasts: Sky (100k+ programmes, 510 channels) and Freesat
+  (34k, 180 channels). Fixed Sky programmes that began the day before landing 30 hours
+  late, and compressed Freesat/Freeview HD text now decodes as UTF-8 (’, £, accents).
 - **Picky sources:** per-channel tickboxes "Source allows only one connection" (no extra
   format checks from the playout or the panel; only the playout opens it) and "Read the
   source at normal speed" (ffmpeg `-re`).
