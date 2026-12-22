@@ -406,8 +406,9 @@ Your own pages (e.g. 100) stay in the T42 file: link to 200 from there.
 `lulzycast-web` (port 8088, started by `lulzycastctl apply`) edits channels.json from a browser:
 paste source and backup URLs and test them, names, bitrates, audio tracks, global
 settings, add/remove channels. **Review & apply** validates the draft and shows which
-channels would restart before anything happens (renames or source changes restart that
-channel only; EPG, alerts, fault screen and other global extras restart nothing). It also
+channels would restart before anything happens (source changes restart that channel only;
+renames, EPG, alerts, fault screen and other global extras restart nothing: a new name is on
+air within a few seconds, though some TVs only show it after a rescan). It also
 shows live status and logs, restarts a channel, sets up Telegram alerts (with a
 "find chat id" button), uploads the fault screen, and restores any earlier config
 (every save keeps the previous one, last 50, in `/var/lib/lulzycast/config-history/`).

@@ -5,6 +5,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -717,6 +718,8 @@ def generate_all(cfg: dict):
     for ch_key, ch_cfg in cfg["channels"].items():
         nit_xml = build_nit_xml(cfg, ch_cfg)
         atomic_write(os.path.join(runtime_dir, f"{ch_key}_nit.xml"), nit_xml)
+        write_versioned(os.path.join(runtime_dir, f"{ch_key}_sdt.xml"),
+                        lambda v, c=ch_cfg: build_sdt_xml(cfg, [c], ch_ts_id(cfg, c), v, eit=False))
 
         events = parse_programmes(ch_cfg, progs_by_file.get(channel_epg_path(cfg, ch_cfg), {}).get(ch_cfg["xmltv_id"], []), now_utc)
         events_by_channel[ch_key] = events
@@ -741,7 +744,8 @@ def generate_all(cfg: dict):
             atomic_write(os.path.join(runtime_dir, f"mux_{name}_nit.xml"),
                          build_nit_xml(cfg, members[0], services=members, ts_id=ts_id))
             atomic_write(os.path.join(runtime_dir, f"mux_{name}_pat.xml"), build_mux_pat_xml(members, ts_id))
-            atomic_write(os.path.join(runtime_dir, f"mux_{name}_sdt.xml"), build_mux_sdt_xml(cfg, members, ts_id))
+            write_versioned(os.path.join(runtime_dir, f"mux_{name}_sdt.xml"),
+                            lambda v, members=members, ts_id=ts_id: build_sdt_xml(cfg, members, ts_id, v))
     return next_boundary
 
 
@@ -753,18 +757,40 @@ def build_mux_pat_xml(members: list, ts_id: int) -> str:
             + progs + "  </PAT>\n</tsduck>\n")
 
 
-def build_mux_sdt_xml(cfg: dict, members: list, ts_id: int) -> str:
-    provider = escape(cfg.get("service_provider", ""))
+def build_sdt_xml(cfg: dict, members: list, ts_id: int, version: int = 0, eit: bool = True) -> str:
+    """SDT actual for one TS: a channel (one service, eit=False as ffmpeg/tsp sdt made it
+    before) or a multiplex. Written to a file tsp re-reads, so a rename goes on air live."""
+    q = {'"': "&quot;"}
+    provider = escape(cfg.get("service_provider", ""), q)
+    flags = "true" if eit else "false"
     svcs = "".join(
-        f'    <service service_id="{c["service_id"]}" EIT_schedule="true" EIT_present_following="true" '
+        f'    <service service_id="{c["service_id"]}" EIT_schedule="{flags}" EIT_present_following="{flags}" '
         f'running_status="running" CA_mode="false">\n'
         f'      <service_descriptor service_type="0x01" service_provider_name="{provider}" '
-        f'service_name="{escape(c["service_name"])}"/>\n'
+        f'service_name="{escape(c["service_name"], q)}"/>\n'
         "    </service>\n" for c in members)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<tsduck>\n'
-            f'  <SDT version="0" current="true" transport_stream_id="{ts_id}" '
+            f'  <SDT version="{version}" current="true" transport_stream_id="{ts_id}" '
             f'original_network_id="{cfg["original_network_id"]}" actual="true">\n'
             + svcs + "  </SDT>\n</tsduck>\n")
+
+
+def write_versioned(path: str, make) -> None:
+    """Write make(version) to path. The version only goes up (mod 32) when the table
+    really changes: receivers only re-read a table whose version number changed."""
+    version = 0
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            old = f.read()
+        m = re.search(r'<SDT version="(\d+)"', old)
+        if m:
+            version = int(m.group(1))
+            if old == make(version):
+                return
+            version = (version + 1) % 32
+    except OSError:
+        pass
+    atomic_write(path, make(version))
 
 
 def channel_epg_path(cfg: dict, ch_cfg: dict) -> str:
@@ -801,11 +827,18 @@ def main() -> int:
     if not args.watch:
         return 0
 
-    last_mtimes = watched_mtimes(cfg)
+    # channels.json itself too, so a rename reaches the SDT within seconds
+    def mtimes(cfg):
+        return watched_mtimes(cfg) | {args.config: os.path.getmtime(args.config)}
+
+    last_mtimes = mtimes(cfg)
     last_refresh = time.monotonic()
     while True:
         time.sleep(args.interval)
-        cur_mtimes = watched_mtimes(cfg)
+        try:
+            cur_mtimes = mtimes(cfg)
+        except OSError:   # channels.json being replaced: next round
+            continue
         now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         # Regenerate on input changes, at the next present/following boundary
         # (song event or programme ending) and every 30 s (schedule running

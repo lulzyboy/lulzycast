@@ -22,6 +22,8 @@
 # copied on aac_pid) -> one group for SRT and HTTP. Without: output 0 = video + AAC
 # copy -> udp_mcast (SRT), output 1 = video + MP2 -> http_mcast (HTTP).
 # Every output chain adds PAT/SDT/PMT/NIT/TDT/TOT and EIT and regulates to CBR.
+# The SDT (channel name) and NIT come from files epg_generator.py rewrites, so a
+# rename goes on air without a restart.
 # All parameters come from channels.json via `lulzycastctl env <channel>`.
 #
 #   run_channel.sh <channel>                 the playout (systemd)
@@ -58,10 +60,9 @@ playout_tsp() {
     --initial-input-packets 1000 \
     --control-port "$2" \
     -I file \
-    -P filter --negate --pid 16 --pid 18 --pid 20 \
+    -P filter --negate --pid 16 --pid 17 --pid 18 --pid 20 --stuffing \
     -P pat --ts-id "$TS_ID" --nit 16 \
-    -P sdt --service-id "$SERVICE_ID" --ts-id "$TS_ID" --original-network-id "$ON_ID" \
-           --name "$SERVICE_NAME" --provider "$SERVICE_PROVIDER" --type 0x01 --running-status 4 \
+    -P inject --poll-files --pid 17 --bitrate 4000 --stuffing "${RUNTIME_DIR}/${CH}_sdt.xml=500" \
     -P pmt --service "$SERVICE_ID" \
     -P inject --poll-files --pid 16 --bitrate 3000 --stuffing "${RUNTIME_DIR}/${CH}_nit.xml=2000" \
     -P inject --poll-files --pid 20 --bitrate 1500 --stuffing "${RUNTIME_DIR}/tdt_tot.xml=5000" \
@@ -262,10 +263,14 @@ esac
 
 # ---------------------------------------------------------------- playout
 # SI/EIT files must exist before tsp starts (normally done by ExecStartPre).
-if [[ ! -f "${RUNTIME_DIR}/${CH}_nit.xml" || ! -f "${RUNTIME_DIR}/tdt_tot.xml" \
+if [[ ! -f "${RUNTIME_DIR}/${CH}_nit.xml" || ! -f "${RUNTIME_DIR}/${CH}_sdt.xml" || ! -f "${RUNTIME_DIR}/tdt_tot.xml" \
       || ! -f "${RUNTIME_DIR}/eit_${CH}/schedule.xml" || ! -f "${RUNTIME_DIR}/${CH}_pf.bin" ]]; then
   /usr/bin/python3 "$BIN_DIR/epg_generator.py"
 fi
+
+# Tells lulzycastctl apply this playout takes its name from the SDT file (renames
+# need no restart). Holds the playout's PID, so a stale file counts for nothing.
+echo $$ > "${RUNTIME_DIR}/${CH}_sdt.live"
 
 cleanup() {
   trap - TERM INT EXIT

@@ -13,6 +13,11 @@
 - **Picky sources:** per-channel tickboxes "Source allows only one connection" (no extra
   format checks from the playout or the panel; only the playout opens it) and "Read the
   source at normal speed" (ffmpeg `-re`).
+- **Renaming a channel doesn't restart it any more.** The channel name (SDT) now comes from a
+  file the playout re-reads, like the NIT, so a new name is on air within a few seconds; its
+  version number goes up so receivers notice (some TVs still only show it after a rescan).
+  Multiplexes bump their SDT version on a rename too. A channel still running the old
+  playout (before it's been restarted once) restarts on a rename as before.
 - Sources can force a streamlink protocol, e.g. `streamlink:httpstream://https://...` for a
   plain HTTP stream that needs a buffer.
 

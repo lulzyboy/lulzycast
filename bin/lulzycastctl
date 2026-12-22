@@ -589,14 +589,36 @@ def digest(obj):
 EPG_ONLY_KEYS = ("xmltv_id", "epg_url", "nowplaying_url", "nowplaying_file", "teletext_guide_page")
 
 
+# Channel keys a playout picks up while it runs (SDT file from epg_generator.py).
+LIVE_KEYS = ("service_name",)
+
+
 def chan_digest(c):
-    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS})
+    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS})
 
 
-def chan_changed(prev_hash, c):
-    """True if a channel's playout settings changed. Also accepts the older full-dict
-    fingerprint, so the switch to chan_digest restarts nothing."""
-    return prev_hash not in (chan_digest(c), digest(c))
+def chan_changed(prev_hash, c, prev_name=None, live=False):
+    """True if a channel's playout settings changed. Older fingerprints (full dict, or
+    without only EPG_ONLY_KEYS) are accepted too, so upgrading restarts nothing. A new
+    name alone needs a restart only if the running playout doesn't read the SDT file
+    (`live`, see sdt_live)."""
+    if prev_hash in (digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS}), digest(c)):
+        return False
+    if prev_hash != chan_digest(c):
+        return True
+    return prev_name != c["service_name"] and not live
+
+
+def sdt_live(cfg, ch):
+    """True if the channel's running playout takes its name from the SDT file:
+    run_channel.sh writes its PID to <ch>_sdt.live, and that PID is the unit's main PID."""
+    try:
+        with open(os.path.join(cfg["runtime_dir"], f"{ch}_sdt.live"), encoding="utf-8") as f:
+            pid = f.read().strip()
+    except OSError:
+        return False
+    r = run(["systemctl", "show", "-p", "MainPID", "--value", f"lulzycast-ts@{ch}.service"], check=False)
+    return bool(pid) and r.stdout.strip() == pid
 
 
 def playout_global(cfg):
@@ -656,7 +678,8 @@ def apply_plan(cfg):
     for ch, c in chans.items():
         if ch not in prev.get("channels", {}):
             plan["start"].append(ch)
-        elif global_changed or chan_changed(prev["channels"][ch], c):
+        elif global_changed or chan_changed(prev["channels"][ch], c, prev.get("names", {}).get(ch),
+                                            sdt_live(cfg, ch)):
             plan["restart"].append(ch)
     plan["stop"] = sorted(set(prev.get("channels", {})) - set(chans))
     # Multiplexes: same hash as apply. On-demand ones only restart if they are running.
@@ -797,7 +820,8 @@ def cmd_apply(args):
         if f"lulzycast-ts@{ch}.service" in ch_on_demand:
             unit = f"lulzycast-ts@{ch}.service"
             run(["systemctl", "disable", "--quiet", unit], check=False)
-            changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch])
+            changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch],
+                                                     prev.get("names", {}).get(ch), sdt_live(cfg, ch))
             if (args.restart or changed) and unit_active(unit):
                 run(["systemctl", "restart", unit])
                 print(f"restarted {ch} (on demand, has viewers)")
@@ -805,7 +829,8 @@ def cmd_apply(args):
         units = [u for u in (f"lulzycast-ts@{ch}.service", f"lulzycast-srt@{ch}.service") if u in want]
         run(["systemctl", "enable", "--quiet", *units])
         is_new = ch not in prev.get("channels", {})
-        changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch])
+        changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch],
+                                                     prev.get("names", {}).get(ch), sdt_live(cfg, ch))
         if args.restart or (changed and not is_new):
             run(["systemctl", "restart", *units])
             print(f"restarted {ch} ({'forced' if args.restart else 'config changed'})")
@@ -839,6 +864,7 @@ def cmd_apply(args):
 
     os.makedirs(STATE_DIR, exist_ok=True)
     write_if_changed(STATE_FILE, json.dumps({"global": g_hash, "channels": ch_hash, "srt_shared": shared_hash,
+                                             "names": {ch: c["service_name"] for ch, c in chans.items()},
                                              "muxes": mux_hash,
                                              "relay_port": cfg["http"]["relay_port"],
                                              "relay_address": cfg["http"]["relay_address"]}, indent=2) + "\n")
