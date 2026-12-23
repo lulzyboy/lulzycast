@@ -44,8 +44,8 @@ def http_viewers(groups, unit="lulzycast-udphttp.service"):
         if not inv:
             return None
         out = subprocess.run(["journalctl", f"_SYSTEMD_INVOCATION_ID={inv}", "-o", "cat", "--no-pager"],
-                             capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.SubprocessError):
+                             capture_output=True, text=True, errors="replace", timeout=20).stdout
+    except (OSError, subprocess.SubprocessError, ValueError):   # the log holds viewers' requests: any bytes
         return None
     counts = {}
     for m in _LINE.finditer(out):

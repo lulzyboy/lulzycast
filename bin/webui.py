@@ -230,7 +230,7 @@ def status(raw):
         try:
             import viewers
             http = viewers.http_viewers(groups, "lulzycast-udphttp.service")
-        except ImportError:
+        except Exception:   # never let the counts break the status page
             pass
     srt = {}
     try:
