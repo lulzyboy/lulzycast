@@ -588,6 +588,7 @@ def render_nginx_snippet(cfg, cfg_path):
         redbutton = (
             "# HbbTV red button app + pages (written by epg_generator.py). HbbTV TVs want\n"
             "# the page as application/vnd.hbbtv.xhtml+xml.\n"
+            "location = /redbutton { return 301 /redbutton/; }\n"
             "location ^~ /redbutton/ {\n"
             f"    alias {web}/;\n"
             "    types { application/vnd.hbbtv.xhtml+xml html; application/json json;\n"

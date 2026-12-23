@@ -8,6 +8,8 @@ var KEY = {
   LEFT: window.VK_LEFT || 37, RIGHT: window.VK_RIGHT || 39, ENTER: window.VK_ENTER || 13,
   BACK: window.VK_BACK || 461
 };
+// In a desktop browser (no coloured buttons) for testing: R G Y B, Esc = back.
+var TESTKEY = { 82: KEY.RED, 71: KEY.GREEN, 89: KEY.YELLOW, 66: KEY.BLUE, 27: KEY.BACK };
 var MASK_RED = 0x1, MASK_ALL = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x100;
 var rb = { app: null, ch: "", pages: [], cur: 100, sub: 0, data: null, entry: "", open: false,
            rotate: null, refresh: null, reveal: false };
@@ -129,7 +131,7 @@ function closeText() {
 }
 
 function onKey(e) {
-  var k = e.keyCode, used = true;
+  var k = TESTKEY[e.keyCode] || e.keyCode, used = true;
   if (!rb.open) {
     if (k === KEY.RED) openText(); else used = false;
   } else if (k >= 48 && k <= 57) {
