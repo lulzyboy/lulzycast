@@ -270,6 +270,7 @@ the older key `rtsp_source` is still accepted), `service_id`, `service_name`, `p
 (SRT/AAC variant), `http_mcast` (HTTP/MP2 variant), `srt_port`, `control_port`
 (tsp control; +1 is used by the HTTP chain), `xmltv_id`. Optional:
 `nowplaying_file`, `nowplaying_url`, `audio_language` (default `eng`), `enabled`, `ts_id`,
+`service_provider` (operator shown for this channel; default the global one),
 `teletext` (true/false), `teletext_file` (own T42 for this channel), `teletext_pid`
 (default video_pid+2), `teletext_language`, `teletext_guide_page` (100-899),
 `srt_latency_ms`, `srt_passphrase`, `http_audio_bitrate`, `http_audio_codec`,
@@ -282,8 +283,8 @@ combined feed and the MP2 track uses the channel's `http_audio_bitrate` (else `h
 `.gz`) for it, cached in `epg_cache_dir` (default `/var/lib/lulzycast/epg`);
 its `xmltv_id` is looked up in that feed instead of the global one. A new or changed URL is fetched at once; the Status page of the web UI lists each feed and its last error. So a multiplex can
 carry channels from different providers, each with its own guide. `xmltv_id`,
-`epg_url`, `nowplaying_url`/`_file` and `teletext_guide_page` are re-read live: changing
-them restarts nothing. Per-channel audio bitrates: `http_audio_bitrate` (MP2, 32k-384k)
+`epg_url`, `nowplaying_url`/`_file`, `teletext_guide_page`, `service_name` and
+`service_provider` are re-read live: changing them restarts nothing. Per-channel audio bitrates: `http_audio_bitrate` (MP2, 32k-384k)
 and `ac3_bitrate` (32k-640k); AAC is copied from the source. If the source's audio isn't
 AAC (TV channels from a tuner: MP2 or AC-3), set `"source_audio"` to `"mp2"`, `"ac3"`,
 `"eac3"` or `"other"` and the AAC track is encoded instead (192k stereo); default `"aac"`.

@@ -172,6 +172,10 @@ def validate(cfg):
         for key in GAIN_KEYS:
             if key in c:
                 check_gain(f"{ch}: ", key, c[key])
+        if "service_provider" in c and (not isinstance(c["service_provider"], str)
+                                        or len(c["service_provider"].encode()) > 100):
+            raise ConfigError(f"{ch}: service_provider (operator) must be text, at most 100 bytes "
+                              "(leave it out for the global one)")
         if c.get("source_audio", "aac") not in SOURCE_AUDIO_TYPES:
             raise ConfigError(f"{ch}: source_audio must be one of {', '.join(SOURCE_AUDIO_TYPES)}")
         for key in ("source_one_connection", "source_realtime", "on_demand"):
@@ -406,7 +410,7 @@ def channel_env(cfg, ch):
         "NETWORK_ID": cfg["network_id"],
         "ON_ID": cfg["original_network_id"],
         "TS_ID": c.get("ts_id", cfg["ts_id"]),
-        "SERVICE_PROVIDER": cfg["service_provider"],
+        "SERVICE_PROVIDER": c.get("service_provider") or cfg["service_provider"],
         "SOURCE": channel_source(c),
         "SERVICE_ID": c["service_id"],
         "SERVICE_NAME": c["service_name"],
@@ -590,23 +594,36 @@ EPG_ONLY_KEYS = ("xmltv_id", "epg_url", "nowplaying_url", "nowplaying_file", "te
 
 
 # Channel keys a playout picks up while it runs (SDT file from epg_generator.py).
-LIVE_KEYS = ("service_name",)
+LIVE_KEYS = ("service_name", "service_provider")
 
 
 def chan_digest(c):
     return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS})
 
 
-def chan_changed(prev_hash, c, prev_name=None, live=False):
+def live_values(c):
+    return {k: c.get(k) for k in LIVE_KEYS}
+
+
+def prev_live(prev, ch):
+    """LIVE_KEYS values apply last deployed for a channel (older state files: names only)."""
+    if ch in prev.get("live", {}):
+        return prev["live"][ch]
+    if ch in prev.get("names", {}):
+        return {"service_name": prev["names"][ch], "service_provider": None}
+    return None
+
+
+def chan_changed(prev_hash, c, prev_vals=None, live=False):
     """True if a channel's playout settings changed. Older fingerprints (full dict, or
     without only EPG_ONLY_KEYS) are accepted too, so upgrading restarts nothing. A new
-    name alone needs a restart only if the running playout doesn't read the SDT file
-    (`live`, see sdt_live)."""
+    name or operator alone needs a restart only if the running playout doesn't read the
+    SDT file (`live`, see sdt_live)."""
     if prev_hash in (digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS}), digest(c)):
         return False
     if prev_hash != chan_digest(c):
         return True
-    return prev_name != c["service_name"] and not live
+    return prev_vals != live_values(c) and not live
 
 
 def sdt_live(cfg, ch):
@@ -678,7 +695,7 @@ def apply_plan(cfg):
     for ch, c in chans.items():
         if ch not in prev.get("channels", {}):
             plan["start"].append(ch)
-        elif global_changed or chan_changed(prev["channels"][ch], c, prev.get("names", {}).get(ch),
+        elif global_changed or chan_changed(prev["channels"][ch], c, prev_live(prev, ch),
                                             sdt_live(cfg, ch)):
             plan["restart"].append(ch)
     plan["stop"] = sorted(set(prev.get("channels", {})) - set(chans))
@@ -821,7 +838,7 @@ def cmd_apply(args):
             unit = f"lulzycast-ts@{ch}.service"
             run(["systemctl", "disable", "--quiet", unit], check=False)
             changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch],
-                                                     prev.get("names", {}).get(ch), sdt_live(cfg, ch))
+                                                     prev_live(prev, ch), sdt_live(cfg, ch))
             if (args.restart or changed) and unit_active(unit):
                 run(["systemctl", "restart", unit])
                 print(f"restarted {ch} (on demand, has viewers)")
@@ -830,7 +847,7 @@ def cmd_apply(args):
         run(["systemctl", "enable", "--quiet", *units])
         is_new = ch not in prev.get("channels", {})
         changed = global_changed or chan_changed(prev.get("channels", {}).get(ch), chans[ch],
-                                                     prev.get("names", {}).get(ch), sdt_live(cfg, ch))
+                                                     prev_live(prev, ch), sdt_live(cfg, ch))
         if args.restart or (changed and not is_new):
             run(["systemctl", "restart", *units])
             print(f"restarted {ch} ({'forced' if args.restart else 'config changed'})")
@@ -865,6 +882,7 @@ def cmd_apply(args):
     os.makedirs(STATE_DIR, exist_ok=True)
     write_if_changed(STATE_FILE, json.dumps({"global": g_hash, "channels": ch_hash, "srt_shared": shared_hash,
                                              "names": {ch: c["service_name"] for ch, c in chans.items()},
+                                             "live": {ch: live_values(c) for ch, c in chans.items()},
                                              "muxes": mux_hash,
                                              "relay_port": cfg["http"]["relay_port"],
                                              "relay_address": cfg["http"]["relay_address"]}, indent=2) + "\n")

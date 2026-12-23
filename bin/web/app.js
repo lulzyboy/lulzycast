@@ -419,6 +419,8 @@ function channelCard(k, c) {
         } }, "Remove"))),
     h("div", { class: "grid" },
       field(c, "service_name", "Channel name (shown on receivers)"),
+      field(c, "service_provider", "Operator (provider name)", { optional: true, placeholder: draft.service_provider || "",
+        hint: "Empty = the default from the global settings." }),
       field(c, "muxrate", "Output bitrate (Mb/s, CBR)", { type: "mbps" }),
       field(c, "aspect_ratio", "Aspect ratio", { type: "select", options: [["", "as the source signals"], ["16:9", "16:9"], ["4:3", "4:3"]],
         hint: "Rewritten in the video stream (no re-encode). SD widescreen: set 16:9." }),

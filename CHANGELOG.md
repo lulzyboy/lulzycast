@@ -18,6 +18,9 @@
   version number goes up so receivers notice (some TVs still only show it after a rescan).
   Multiplexes bump their SDT version on a rename too. A channel still running the old
   playout (before it's been restarted once) restarts on a rename as before.
+- **Operator per channel** (`service_provider` on a channel, "Operator" in the panel): the
+  provider name receivers show for that channel; empty = the global one. Like renames, it
+  goes on air without a restart, in multiplexes too.
 - Sources can force a streamlink protocol, e.g. `streamlink:httpstream://https://...` for a
   plain HTTP stream that needs a buffer.
 

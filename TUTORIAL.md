@@ -121,7 +121,8 @@ saved version is kept under **History**, so a bad change is one click to undo.
 the things to fill in first:
 
 - **Network name**: your TV network's name, shown on TVs
-- **Provider name**: shown next to each channel
+- **Provider name**: shown next to each channel (a channel can have its own in
+  its "Operator" box; empty = this one)
 - **Original network id / Network id**: see below
 - **Transport stream id**: just put `1`
 - **Country code**: 3 letters, e.g. `GBR`, `DEU`, `USA`

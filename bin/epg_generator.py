@@ -759,14 +759,15 @@ def build_mux_pat_xml(members: list, ts_id: int) -> str:
 
 def build_sdt_xml(cfg: dict, members: list, ts_id: int, version: int = 0, eit: bool = True) -> str:
     """SDT actual for one TS: a channel (one service, eit=False as ffmpeg/tsp sdt made it
-    before) or a multiplex. Written to a file tsp re-reads, so a rename goes on air live."""
+    before) or a multiplex. Written to a file tsp re-reads, so a rename goes on air live.
+    Each service's provider is its own service_provider, else the global one."""
     q = {'"': "&quot;"}
-    provider = escape(cfg.get("service_provider", ""), q)
     flags = "true" if eit else "false"
     svcs = "".join(
         f'    <service service_id="{c["service_id"]}" EIT_schedule="{flags}" EIT_present_following="{flags}" '
         f'running_status="running" CA_mode="false">\n'
-        f'      <service_descriptor service_type="0x01" service_provider_name="{provider}" '
+        f'      <service_descriptor service_type="0x01" '
+        f'service_provider_name="{escape(c.get("service_provider") or cfg.get("service_provider", ""), q)}" '
         f'service_name="{escape(c["service_name"], q)}"/>\n'
         "    </service>\n" for c in members)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<tsduck>\n'
