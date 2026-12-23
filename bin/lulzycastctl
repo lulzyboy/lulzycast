@@ -388,6 +388,53 @@ def http_geo_modes(cfg):
     return modes
 
 
+def playlist_variants(cfg):
+    """With per-stream geoblocking, viewers get a playlist of only the channels they can
+    watch: one file per distinct set, picked by nginx from what it already knows about
+    the viewer. Returns None (one playlist for everyone, as before) when no stream has a
+    geo setting, else (signal names, {signature: file name}, {file name: content}).
+    Signals: d = http.deny_if is true, v = $viewer_route is "no", i = whitelisted IP,
+    c<n> = country is in the n-th distinct geo_countries list."""
+    modes = http_geo_modes(cfg)
+    if not modes:
+        return None
+    chans = enabled_channels(cfg)
+    cm = {ch: modes[ch] for ch in chans}
+    lists = []
+    for m, cc in cm.values():
+        if m == "c" and tuple(sorted(cc)) not in lists:
+            lists.append(tuple(sorted(cc)))
+    deny = bool(str(cfg["http"].get("deny_if", "")).strip())
+    bits = ((["d"] if deny and any(m == "g" for m, _ in cm.values()) else [])
+            + (["v"] if any(m == "a" for m, _ in cm.values()) else [])
+            + (["i"] if lists else []) + [f"c{n}" for n in range(len(lists))])
+    if len(bits) > 12:   # too many combinations: one playlist for everyone
+        return None
+
+    def visible(ch, e):
+        m, cc = cm[ch]
+        if m == "0":
+            return True
+        if m == "g":
+            return e.get("d") != "1"
+        if m == "a":
+            return e.get("v") != "1"
+        return e["i"] == "1" or e[f"c{lists.index(tuple(sorted(cc)))}"] == "1"
+
+    sig, files, names = {}, {}, {}
+    for n in range(2 ** len(bits)):
+        combo = format(n, f"0{len(bits)}b") if bits else ""
+        e = dict(zip(bits, combo))
+        keep = tuple(ch for ch in chans if visible(ch, e))
+        if not keep:
+            continue     # nothing to watch: 403, as before
+        if keep not in names:
+            names[keep] = f"playlist-v{len(names)}.m3u"
+            files[names[keep]] = render_playlist(cfg, keep)
+        sig["s" + combo] = names[keep]
+    return bits, sig, files, lists
+
+
 def validate_muxes(cfg, seen):
     for name, m in cfg.get("multiplexes", {}).items():
         if not re.match(r"^[a-z0-9_]+$", name):
@@ -570,6 +617,17 @@ def render_nginx_map(cfg, cfg_path):
         lines += ["}", "", "# 1 = refuse; g = up to http.deny_if (see the /ts/ location)",
                   f'map "$lulzycast_ts_geo|{vr}|{cc_var}|{ip_var}" $lulzycast_ts_block {{',
                   '    "~^g" g;', '    "~^a\\|no\\|" 1;', '    "~^c\\|[^|]*\\|0\\|0$" 1;', "    default 0;"]
+    pv = playlist_variants(cfg)
+    if pv:
+        bits, sig, _, lists = pv
+        var = {"d": "$lulzycast_pl_d", "v": "$lulzycast_pl_v", "i": "$lulzycast_ip_allowed"}
+        lines += ["}", "", "# Playlist per viewer: only the channels they can watch (playlist-v*.m3u)."]
+        if "v" in bits:
+            lines += ["map $viewer_route $lulzycast_pl_v {", "    no 1;", "    default 0;", "}"]
+        for n, cc in enumerate(lists):
+            lines += [f"map $allowed_country $lulzycast_pl_c{n} {{", "    default 0;"] + [f"    {c} 1;" for c in cc] + ["}"]
+        lines += [f'map "s{"".join(var.get(b, f"$lulzycast_pl_{b}") for b in bits)}" $lulzycast_playlist {{', '    default "";']
+        lines += [f"    {k} {v};" for k, v in sig.items()]
     if any(c.get("hbbtv") for c in enabled_channels(cfg).values()):
         lines += ["}", "",
                   "# Red button page: HbbTV sets (\"HbbTV/\" in the user agent) get the HbbTV MIME type;",
@@ -609,6 +667,21 @@ def render_nginx_snippet(cfg, cfg_path):
             "    add_header Cache-Control no-cache always;\n"
             "    gzip on; gzip_types application/json application/javascript text/css;\n"
             "}\n\n")
+    playlist = (f"{deny}    default_type audio/x-mpegurl;\n"
+                "    add_header Access-Control-Allow-Origin '*' always;\n"
+                "    add_header Cache-Control no-cache always;\n"
+                f"    alias {PLAYLIST_FILE};\n")
+    pv = playlist_variants(cfg)
+    if pv:   # only the channels this viewer can watch
+        playlist = ""
+        if "d" in pv[0]:
+            playlist += (f"    set $lulzycast_pl_d 0;\n"
+                         f'    if ({http["deny_if"].strip()}) {{ set $lulzycast_pl_d 1; }}\n')
+        playlist += (f'    if ($lulzycast_playlist = "") {{ return 403 "Not available in your region\\n"; }}\n'
+                     "    default_type audio/x-mpegurl;\n"
+                     "    add_header Access-Control-Allow-Origin '*' always;\n"
+                     "    add_header Cache-Control no-cache always;\n"
+                     f"    alias {os.path.dirname(PLAYLIST_FILE)}/$lulzycast_playlist;\n")
     if http_geo_modes(cfg):   # per-stream geoblocking (maps in the nginx map file)
         ts_deny = "    set $lulzycast_deny $lulzycast_ts_block;\n"
         if deny:
@@ -618,11 +691,7 @@ def render_nginx_snippet(cfg, cfg_path):
 #     {NGINX_INCLUDE_LINE}
 
 {redbutton}location = /ts/playlist.m3u {{
-{deny}    default_type audio/x-mpegurl;
-    add_header Access-Control-Allow-Origin '*' always;
-    add_header Cache-Control no-cache always;
-    alias {PLAYLIST_FILE};
-}}
+{playlist}}}
 
 # ^~ so HLS regex locations (e.g. "~ \\.ts$") never catch /ts/ URLs.
 location ^~ /ts/ {{
@@ -657,11 +726,13 @@ def http_url(cfg, key, group):
     return f"{base}/ts/{key}.ts" if cfg["http"].get("nginx", True) else f"{base}/udp/{group}"
 
 
-def render_playlist(cfg):
+def render_playlist(cfg, only=None):
     lines = ["#EXTM3U"]
     # group-title: http.m3u_group, else network_name
     group = (cfg["http"].get("m3u_group") or cfg.get("network_name") or "TV").replace('"', "'")
     for ch, c in enabled_channels(cfg).items():
+        if only is not None and ch not in only:
+            continue
         name = c["service_name"].replace(",", " ")
         lines.append(f'#EXTINF:-1 tvg-id="{c["xmltv_id"]}" tvg-chno="{c["service_id"]}" '
                      f'group-title="{group}",{name}')
@@ -860,6 +931,9 @@ def cmd_apply(args):
             GENERATED_HEADER.format(cfg=args.config) + "# HTTP-TS disabled (http.enabled = false)\n",
             PLAYLIST_FILE: render_playlist(cfg) if http_on else "#EXTM3U\n",
         }
+        pv = playlist_variants(cfg) if http_on else None
+        variants = {os.path.join(os.path.dirname(PLAYLIST_FILE), n): t for n, t in (pv[2] if pv else {}).items()}
+        files.update(variants)
         old = {p: read_or_none(p) for p in files}
         changed = [p for p, content in files.items() if write_if_changed(p, content)]
         os.chmod(STATE_DIR, 0o755)
@@ -877,6 +951,9 @@ def cmd_apply(args):
             print("nginx: config valid" + (", reloaded" if unit_active("nginx.service") else ""))
         else:
             print("nginx: generated files unchanged")
+        for p in glob.glob(os.path.join(os.path.dirname(PLAYLIST_FILE), "playlist-v*.m3u")):
+            if p not in variants:     # playlist sets that no longer exist
+                os.remove(p)
         if http_on:
             inc = nginx_include_present()
             if not inc:

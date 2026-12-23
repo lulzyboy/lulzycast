@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **The playlist only lists what each viewer can watch** when streams have their own
+  geoblocking: a UK viewer doesn't see a channel locked to Brazil, a Brazilian one does,
+  whitelisted IPs see everything. Viewers outside the Access tab's countries now get the
+  open channels instead of a 403. One file per different set of channels, picked by nginx;
+  nothing changes while no stream has a geo setting.
+
 ## 1.2.0
 
 - **Tuners are their own project now: [lulzytuner](https://github.com/lulzyboy/lulzytuner).** They'd outgrown being a part of

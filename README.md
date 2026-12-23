@@ -478,6 +478,13 @@ Whitelisted IPs always get in. In JSON: `"geoblock": true/false` (left out = fol
 Without the Access-tab setup (step 2), `apply` stops at `nginx -t` and puts the old nginx
 files back, so the links keep working as they were.
 
+**The playlist** (`/ts/playlist.m3u`) only lists what each viewer can watch: someone in the
+UK doesn't see a channel locked to Brazil, a Brazilian viewer sees that one plus the open
+ones, and whitelisted IPs see everything. Viewers who can't watch anything get the 403 as
+before. `apply` writes one playlist per different set of channels (`playlist-v*.m3u` next to
+`playlist.m3u`, which stays the full list) and nginx picks the right one per viewer. That's
+only the list: the links are checked on their own either way.
+
 **SRT.** The shared SRT port checks the same per-stream settings during the handshake and
 refuses with code 1403. For streams on *follow the global setting*, the global switch
 is "Geoblock SRT (shared port)" in Settings → SRT (`"srt": {"geoblock": true}`), off by
