@@ -45,6 +45,8 @@ say "Dependencies"
 need=()
 command -v python3 >/dev/null || need+=(python3)
 command -v ffmpeg  >/dev/null || need+=(ffmpeg)
+# country lookups for geoblocking on the shared SRT port (small; unused until you geoblock)
+python3 -c "import maxminddb" 2>/dev/null || need+=(python3-maxminddb)
 [[ ${#need[@]} -eq 0 ]] || apt_install "${need[@]}"
 # (outputs captured first: with pipefail, "grep -q" closing the pipe early fails the check)
 encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"

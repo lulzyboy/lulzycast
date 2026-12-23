@@ -446,6 +446,24 @@ It needs three things set up once, by hand:
    under `"http"`, then **Review & apply**. Viewers from other countries get
    "403 Not available in your region".
 
+**Per stream.** Each channel and multiplex has a "Geoblocking" choice: *follow the global
+setting* (the default), *geoblocked* or *open to everyone*, plus "Allowed countries when
+geoblocked" (e.g. `GB, IE`; empty = the Access tab's list). So you can open one channel to
+the world while the rest stay geoblocked, or lock just one channel to one country.
+Whitelisted IPs always get in. In JSON: `"geoblock": true/false` (left out = follow) and
+`"geo_countries": ["GB", "IE"]`. Changing them restarts nothing (nginx is reloaded).
+Without the Access-tab setup (step 2), `apply` stops at `nginx -t` and puts the old nginx
+files back, so the links keep working as they were.
+
+**SRT.** The shared SRT port checks the same per-stream settings during the handshake and
+refuses with code 1403. For streams on *follow the global setting*, the global switch
+is "Geoblock SRT (shared port)" in Settings → SRT (`"srt": {"geoblock": true}`), off by
+default. It needs `python3-maxminddb` (the installer adds it) and the country database
+(`"geoip_db"`, default `/usr/share/GeoIP/GeoLite2-Country.mmdb`); without them geoblocked
+streams refuse everyone but whitelisted IPs. The per-channel SRT ports (`srt_port`) can't
+check countries: turn them off (`"per_channel_ports": false`) if a geoblocked channel
+mustn't be reachable that way.
+
 ## Monitoring and alerts
 
 `lulzycast-monitor` (started by `lulzycastctl apply`; `"monitor": {"enabled": false}` turns it off)

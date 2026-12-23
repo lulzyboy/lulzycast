@@ -11,6 +11,14 @@ Unknown stream ids are rejected during the handshake (SRT reject code 1404),
 a full server with 1402. Per-channel or global SRT passphrases from
 channels.json are applied per connection.
 
+Geoblocking: a stream with "geoblock": true (or, when it's left out, with
+"srt": {"geoblock": true}) only lets in viewers from its "geo_countries", or
+the Access tab's countries when it has none; the Access tab's whitelisted IPs
+always get in. Others are refused in the handshake (1403). The country comes
+from the GeoIP2 database ("geoip_db", default GeoLite2-Country) through the
+python3-maxminddb package; without them geoblocked streams refuse everyone
+except whitelisted IPs. Config, access list and database are re-read live.
+
 Each channel's loopback multicast is joined only while it has clients and is
 fanned out to all of them (non-blocking sends: a slow client loses its own
 packets, never the others'). Connected clients and their SRT statistics are
@@ -21,6 +29,7 @@ Uses libsrt (installed with TSDuck) through ctypes; no extra dependencies.
 import ctypes
 import ctypes.util
 import glob
+import ipaddress
 import json
 import os
 import socket
@@ -30,13 +39,15 @@ import threading
 import time
 
 CONFIG = os.environ.get("LULZYCAST_CONFIG", "/etc/lulzycast/channels.json")
+ACCESS = os.environ.get("LULZYCAST_ACCESS", os.path.join(os.path.dirname(CONFIG), "access.json"))
+GEOIP_DB = "/usr/share/GeoIP/GeoLite2-Country.mmdb"
 
 # srt.h (libsrt 1.5)
 SRTO_SNDSYN, SRTO_MAXBW, SRTO_LATENCY, SRTO_INPUTBW, SRTO_OHEADBW = 1, 16, 23, 24, 25
 SRTO_PASSPHRASE, SRTO_PBKEYLEN, SRTO_STREAMID, SRTO_PAYLOADSIZE = 26, 27, 46, 49
 SRT_EASYNCSND = 6001
 SRTS_CONNECTED = 5
-REJ_NOTFOUND, REJ_OVERLOAD = 1404, 1402
+REJ_NOTFOUND, REJ_OVERLOAD, REJ_FORBIDDEN = 1404, 1402, 1403
 
 
 class Stats(ctypes.Structure):
@@ -137,6 +148,92 @@ def peer_str(addr_ptr):
     return "?"
 
 
+# --------------------------------------------------------------------------- geoblocking
+
+def geo_rule(s, global_on):
+    """None = open to everyone, [] = the Access tab's countries, [codes] = these countries
+    (same rule as the ctl's geo_rule)."""
+    on = s.get("geoblock", global_on)
+    return list(s.get("geo_countries") or []) if on else None
+
+
+class Geo:
+    """Country of an IP (GeoIP2 database) and the Access tab's list, both re-read on change."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.db, self.db_key = None, None
+        self.access, self.access_mtime = {"countries": [], "nets": []}, None
+        self.warned = set()
+
+    def warn(self, msg):
+        if msg not in self.warned:
+            self.warned.add(msg)
+            log(msg)
+
+    def _access(self):
+        try:
+            m = os.path.getmtime(ACCESS)
+        except OSError:
+            m = None
+        if m != self.access_mtime:
+            a = {"countries": [], "nets": []}
+            if m is not None:
+                try:
+                    with open(ACCESS, "r", encoding="utf-8") as f:
+                        raw = json.load(f)
+                    a["countries"] = [str(c).upper() for c in raw.get("countries", [])]
+                    a["nets"] = [ipaddress.ip_network(e["ip"], strict=False) for e in raw.get("ips", [])]
+                except Exception as e:
+                    self.warn(f"geoblock: cannot read {ACCESS}: {e}")
+            self.access, self.access_mtime = a, m
+        return self.access
+
+    def country(self, ip, path):
+        try:
+            key = (path, os.path.getmtime(path))
+        except OSError:
+            self.warn(f"geoblock: no GeoIP database at {path}: geoblocked streams refuse everyone not whitelisted")
+            return None
+        if key != self.db_key:
+            try:
+                import maxminddb
+                self.db = maxminddb.open_database(path)
+                self.db_key = key
+            except ImportError:
+                self.warn("geoblock: python3-maxminddb is not installed: geoblocked streams refuse everyone not whitelisted")
+                return None
+            except Exception as e:
+                self.warn(f"geoblock: cannot open {path}: {e}")
+                return None
+        try:
+            rec = self.db.get(ip) or {}
+        except Exception:
+            return None
+        return ((rec.get("country") or rec.get("registered_country") or {}).get("iso_code"))
+
+    def check(self, rule, ip, path):
+        """(allowed, country) for a viewer of a stream with this geo rule."""
+        if rule is None:
+            return True, None
+        with self.lock:
+            a = self._access()
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                return False, None
+            if any(addr in n for n in a["nets"]):
+                return True, "whitelisted"
+            cc = self.country(ip, path)
+        return (cc is not None and cc in (rule or a["countries"])), cc
+
+
+def peer_ip(peer):
+    """'1.2.3.4:5000' / '[::1]:5000' -> the address."""
+    host = peer.rsplit(":", 1)[0]
+    return host[1:-1] if host.startswith("[") else host
+
+
 # --------------------------------------------------------------------------- config / stream ids
 
 class Routes:
@@ -191,7 +288,7 @@ class Routes:
                 for k in m["channels"] if k in chans))
             return {"channel": sid, "variant": "mux", "group": m["mcast"], "muxrate": rate,
                     "passphrase": m.get("srt_passphrase", self.srt_cfg.get("passphrase", "")),
-                    "name": m.get("name", sid)}
+                    "name": m.get("name", sid), "geo": geo_rule(m, bool(self.srt_cfg.get("geoblock")))}
         c = cfg.get("channels", {}).get(sid)
         if not c or not c.get("enabled", True):
             return None
@@ -207,7 +304,7 @@ class Routes:
             group, rate = c["udp_mcast"], int(c["muxrate"])
         pw = c.get("srt_passphrase", self.srt_cfg.get("passphrase", ""))
         return {"channel": sid, "variant": variant, "group": group, "muxrate": rate, "passphrase": pw,
-                "name": c.get("service_name", sid)}
+                "name": c.get("service_name", sid), "geo": geo_rule(c, bool(self.srt_cfg.get("geoblock")))}
 
 
 # --------------------------------------------------------------------------- fan-out
@@ -271,6 +368,7 @@ class Fanout(threading.Thread):
 class Server:
     def __init__(self):
         self.routes = Routes()
+        self.geo = Geo()
         self.lock = threading.Lock()
         self.fanouts = {}
         self.clients = []
@@ -287,6 +385,12 @@ class Server:
                 log(f"reject {peer}: unknown streamid {sid!r}")
                 srt.srt_setrejectreason(ns, REJ_NOTFOUND)
                 return -1
+            if route["geo"] is not None:
+                ok, cc = self.geo.check(route["geo"], peer_ip(peer), self.routes.cfg.get("geoip_db") or GEOIP_DB)
+                if not ok:
+                    log(f"reject {peer}: {route['channel']} is not available in {cc or 'an unknown country'} (geoblock)")
+                    srt.srt_setrejectreason(ns, REJ_FORBIDDEN)
+                    return -1
             maxc = int(self.routes.srt_cfg.get("max_clients", 50))
             with self.lock:
                 n = len(self.clients)

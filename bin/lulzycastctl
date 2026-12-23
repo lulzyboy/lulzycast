@@ -172,6 +172,7 @@ def validate(cfg):
         for key in GAIN_KEYS:
             if key in c:
                 check_gain(f"{ch}: ", key, c[key])
+        check_geo(ch, c)
         if "service_provider" in c and (not isinstance(c["service_provider"], str)
                                         or len(c["service_provider"].encode()) > 100):
             raise ConfigError(f"{ch}: service_provider (operator) must be text, at most 100 bytes "
@@ -316,6 +317,45 @@ def mux_rate(cfg, m):
     return int(m.get("muxrate") or sum(r for _, _, _, r in mux_members(cfg, m)))
 
 
+# --------------------------------------------------------------------------- geoblocking
+# Per stream (channel or multiplex): "geoblock" true / false / left out (= follow the
+# global setting: http.deny_if for the HTTP links, srt.geoblock for the shared SRT
+# port) and "geo_countries" (its own allowed countries; empty = the Access tab's).
+# IPs whitelisted on the Access tab always get in. Read live: no restarts.
+GEO_KEYS = ("geoblock", "geo_countries")
+
+
+def check_geo(where, s):
+    if "geoblock" in s and not isinstance(s["geoblock"], bool):
+        raise ConfigError(f"{where}: geoblock must be true, false or left out (= follow the global setting)")
+    cc = s.get("geo_countries", [])
+    if not isinstance(cc, list) or not all(isinstance(x, str) and re.fullmatch(r"[A-Z]{2}", x) for x in cc):
+        raise ConfigError(f"{where}: geo_countries must be a list of two-letter country codes, e.g. [\"GB\", \"IE\"]")
+
+
+def geo_rule(s, global_on):
+    """None = open to everyone, [] = the Access tab's countries, [codes] = these countries."""
+    on = s.get("geoblock", global_on)
+    return list(s.get("geo_countries") or []) if on else None
+
+
+def http_geo_modes(cfg):
+    """/ts/<key>.ts -> g (follow http.deny_if, as before), 0 (open), a (Access tab list) or
+    c (own list), for every enabled stream; {} when no stream has a geo setting."""
+    global_on = bool(str(cfg["http"].get("deny_if", "")).strip())
+    streams = list(enabled_channels(cfg).items()) + list(enabled_muxes(cfg).items())
+    if not any(k in s for _, s in streams for k in GEO_KEYS):
+        return {}
+    modes = {}
+    for key, s in streams:
+        if not any(k in s for k in GEO_KEYS):
+            modes[key] = ("g", None)
+        else:
+            r = geo_rule(s, global_on)
+            modes[key] = ("0", None) if r is None else ("c", r) if r else ("a", None)
+    return modes
+
+
 def validate_muxes(cfg, seen):
     for name, m in cfg.get("multiplexes", {}).items():
         if not re.match(r"^[a-z0-9_]+$", name):
@@ -327,6 +367,7 @@ def validate_muxes(cfg, seen):
                 raise ConfigError(f"multiplex '{name}': missing key '{k}'")
         if not m["channels"] and m.get("enabled", True):
             raise ConfigError(f"multiplex '{name}': has no channels (add some, disable it or remove it)")
+        check_geo(f"multiplex '{name}'", m)
         if m.get("variant", "mp2") not in ("mp2", "aac"):
             raise ConfigError(f"multiplex '{name}': variant must be \"mp2\" or \"aac\"")
         if m.get("variant", "mp2") == "mp2" and not cfg["http"]["enabled"]:
@@ -478,6 +519,22 @@ def render_nginx_map(cfg, cfg_path):
         lines.append(f"    /ts/{ch}.ts {c['http_mcast']};")
     for name, m in enabled_muxes(cfg).items():
         lines.append(f"    /ts/{name}.ts {m['mcast']};   # multiplex: {', '.join(m['channels'])}")
+    modes = http_geo_modes(cfg)
+    if modes:
+        lines += ["}", "",
+                  "# Geoblocking per stream: g = follow http.deny_if, 0 = open to everyone,",
+                  "# a = the Access tab's countries, c = the stream's own geo_countries.",
+                  "map $uri $lulzycast_ts_geo {", "    default g;"]
+        lines += [f"    /ts/{k}.ts {m};" for k, (m, _) in modes.items() if m != "g"]
+        own = {k: cc for k, (m, cc) in modes.items() if m == "c"}
+        vr = "$viewer_route" if any(m == "a" for m, _ in modes.values()) else "-"
+        cc_var, ip_var = ("$lulzycast_ts_cc", "$lulzycast_ip_allowed") if own else ("-", "-")
+        if own:
+            lines += ["}", "", 'map "$uri|$allowed_country" $lulzycast_ts_cc {', "    default 0;"]
+            lines += [f'    "~^/ts/{k}\\.ts\\|(?:{"|".join(cc)})$" 1;' for k, cc in own.items()]
+        lines += ["}", "", "# 1 = refuse; g = up to http.deny_if (see the /ts/ location)",
+                  f'map "$lulzycast_ts_geo|{vr}|{cc_var}|{ip_var}" $lulzycast_ts_block {{',
+                  '    "~^g" g;', '    "~^a\\|no\\|" 1;', '    "~^c\\|[^|]*\\|0\\|0$" 1;', "    default 0;"]
     lines += ["}", "",
               "# Each HTTP-TS viewer is a full unicast stream: cap parallel streams per client IP.",
               "limit_conn_zone $binary_remote_addr zone=lulzycast_ts_perip:10m;", ""]
@@ -489,6 +546,12 @@ def render_nginx_snippet(cfg, cfg_path):
     deny = ""
     if str(http.get("deny_if", "")).strip():
         deny = f'    if ({http["deny_if"].strip()}) {{ return 403 "Not available in your region\\n"; }}\n'
+    ts_deny = deny
+    if http_geo_modes(cfg):   # per-stream geoblocking (maps in the nginx map file)
+        ts_deny = "    set $lulzycast_deny $lulzycast_ts_block;\n"
+        if deny:
+            ts_deny += f'    if ({http["deny_if"].strip()}) {{ set $lulzycast_deny "${{lulzycast_deny}}x"; }}\n'
+        ts_deny += f'    if ($lulzycast_deny ~ "^(1|gx)") {{ return 403 "Not available in your region\\n"; }}\n'
     return GENERATED_HEADER.format(cfg=cfg_path) + f"""# Include this file inside the HTTPS server {{}} block of the CDN site:
 #     {NGINX_INCLUDE_LINE}
 
@@ -501,7 +564,7 @@ location = /ts/playlist.m3u {{
 
 # ^~ so HLS regex locations (e.g. "~ \\.ts$") never catch /ts/ URLs.
 location ^~ /ts/ {{
-{deny}    if ($lulzycast_ts_group = "") {{ return 404; }}
+{ts_deny}    if ($lulzycast_ts_group = "") {{ return 404; }}
     limit_conn lulzycast_ts_perip {int(http["max_streams_per_ip"])};
     limit_conn_status 429;
 
@@ -598,7 +661,7 @@ LIVE_KEYS = ("service_name", "service_provider")
 
 
 def chan_digest(c):
-    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS})
+    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS + GEO_KEYS})
 
 
 def live_values(c):
@@ -643,7 +706,8 @@ def playout_global(cfg):
     h = cfg["http"]
     return {k: cfg.get(k) for k in ("runtime_dir", "network_id", "original_network_id", "ts_id",
                                     "service_provider")} | {k: cfg[k] for k in GAIN_KEYS if k in cfg} | {
-        "srt": {k: v for k, v in cfg["srt"].items() if k not in ("shared_port", "max_clients", "per_channel_ports")},
+        "srt": {k: v for k, v in cfg["srt"].items() if k not in ("shared_port", "max_clients", "per_channel_ports",
+                                                                 "geoblock")},
         # header/schedule are only used by epg_generator.py: changing them restarts nothing
         "teletext": {k: v for k, v in cfg["teletext"].items() if k not in ("header", "schedule")},
         "http": {k: h[k] for k in ("enabled", "audio_codec", "audio_bitrate", "audio_samplerate")},
@@ -703,7 +767,7 @@ def apply_plan(cfg):
     muxes = enabled_muxes(cfg)
     plan.update({"mux_start": [], "mux_restart": [], "mux_stop": []})
     for name, m in muxes.items():
-        h = digest([m, mux_env(cfg, name)])
+        h = digest([{k: v for k, v in m.items() if k not in GEO_KEYS}, mux_env(cfg, name)])
         old = prev.get("muxes", {}).get(name)
         if old is None:
             plan["mux_start"].append(name)
@@ -827,7 +891,7 @@ def cmd_apply(args):
     mux_hash, on_demand = {}, set()
     for name, m in enabled_muxes(cfg).items():
         (on_demand if m.get("on_demand", True) else want).add(f"lulzycast-mux@{name}.service")
-        mux_hash[name] = digest([m, mux_env(cfg, name)])
+        mux_hash[name] = digest([{k: v for k, v in m.items() if k not in GEO_KEYS}, mux_env(cfg, name)])
 
     for unit in sorted(known_instances() - want - on_demand - ch_on_demand):
         run(["systemctl", "disable", "--now", "--quiet", unit], check=False)

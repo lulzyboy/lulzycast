@@ -97,6 +97,10 @@ function field(obj, path, label, o = {}) {
     // audio level in dB (decimals allowed); empty removes the key (= inherit / 0 dB)
     input = h("input", { type: "number", step: "0.5", min: "-30", max: "12", value: cur ?? "", placeholder: o.placeholder || "0",
       oninput: (e) => { const v = parseFloat(e.target.value); setp(obj, path, isNaN(v) ? undefined : v); done(); } });
+  } else if (o.type === "codes") {
+    // two-letter country codes, typed "GB, IE" -> ["GB", "IE"]; empty removes the key
+    input = h("input", { type: "text", value: (cur || []).join(", "), placeholder: o.placeholder || "", spellcheck: "false",
+      oninput: (e) => { const v = e.target.value.toUpperCase().split(/[^A-Z]+/).filter(Boolean); setp(obj, path, v.length ? v : undefined); done(); } });
   } else if (o.type === "number") {
     input = h("input", { type: "number", value: cur ?? "", placeholder: o.placeholder || "",
       oninput: (e) => { const v = parseInt(e.target.value, 10); setp(obj, path, isNaN(v) ? undefined : v); done(); } });
@@ -421,6 +425,7 @@ function channelCard(k, c) {
       field(c, "service_name", "Channel name (shown on receivers)"),
       field(c, "service_provider", "Operator (provider name)", { optional: true, placeholder: draft.service_provider || "",
         hint: "Empty = the default from the global settings." }),
+      ...geoFields(c),
       field(c, "muxrate", "Output bitrate (Mb/s, CBR)", { type: "mbps" }),
       field(c, "aspect_ratio", "Aspect ratio", { type: "select", options: [["", "as the source signals"], ["16:9", "16:9"], ["4:3", "4:3"]],
         hint: "Rewritten in the video stream (no re-encode). SD widescreen: set 16:9." }),
@@ -466,6 +471,16 @@ function channelCard(k, c) {
         tracks.includes("ac3") ? field(c, "ac3_pid", "AC-3 PID", { type: "number", placeholder: auto(3) }) : null,
         tracks.includes("aac") ? field(c, "aac_pid", "AAC PID", { type: "number", placeholder: auto(4) }) : null),
       h("div", { class: "mono muted small", style: "margin-top:6px" }, "Addresses (Raw JSON page): " + (addrs || "—"))));
+}
+
+// Geoblocking of one stream (channel or multiplex): HTTP link and shared SRT port.
+function geoFields(s) {
+  return [
+    field(s, "geoblock", "Geoblocking", { type: "select", options: [["", "Follow the global setting"], ["true", "Geoblocked"], ["false", "Open to everyone"]],
+      hint: "Global setting: Access tab for the HTTP link, \"Geoblock SRT\" for the shared SRT port. No restart." }),
+    field(s, "geo_countries", "Allowed countries when geoblocked", { type: "codes", placeholder: "the Access tab's countries",
+      hint: "Two-letter codes, e.g. GB, IE. Empty = the Access tab's list. Whitelisted IPs always get in." }),
+  ];
 }
 
 // ------------------------------------------------------------------ multiplexes
@@ -545,7 +560,8 @@ function muxCard(k, m) {
       field(m, "variant", "Audio of channels without extra tracks", { type: "select", options: [["mp2", "MP2 (HTTP feed)"], ["aac", "AAC (SRT feed)"]] }),
       h("label", { class: "f wide" }, "Channels", memberBoxes(chosen, toggle)),
       field(m, "on_demand", "Only while someone watches", { type: "bool", def: true, hint: "Off = runs all the time." }),
-      field(m, "idle_stop_seconds", "Stop after idle (s)", { type: "number", placeholder: "60" })),
+      field(m, "idle_stop_seconds", "Stop after idle (s)", { type: "number", placeholder: "60" }),
+      ...geoFields(m)),
     h("details", {}, h("summary", {}, "TS ID, group and port (assigned automatically; edit on the Raw JSON page)"),
       h("div", { class: "mono muted", style: "margin-top:6px" }, "ts_id " + m.ts_id + " · mcast " + m.mcast + " · control_port " + m.control_port)));
 }
@@ -580,6 +596,8 @@ function pageSettings() {
       field(d, "srt.enabled", "SRT output on", { type: "bool", def: true, wide: true }),
       field(d, "srt.shared_port", "Shared SRT port", { type: "number" }), field(d, "srt.latency_ms", "Latency (ms)", { type: "number" }),
       field(d, "srt.max_clients", "Max clients", { type: "number" }),
+      field(d, "srt.geoblock", "Geoblock SRT (shared port)", { type: "bool", wide: true,
+        hint: "Streams set to \"follow the global setting\" only let in the Access tab's countries on the shared SRT port. Needs python3-maxminddb." }),
       field(d, "srt.passphrase", "Passphrase (empty = none)", { type: "password", hint: "10–79 characters if set. Operators need it too." })),
     section("Teletext",
       field(d, "teletext.enabled", "Teletext on", { type: "bool", wide: true }),
