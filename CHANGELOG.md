@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2
+
+- Fix: the settings page failed to load (500 on /api/state), and `lulzycastctl status` and
+  `clients` stopped with an error, once the HTTP relay's log held a non-UTF-8 byte (it logs
+  viewers' requests). Viewer counts now cope with any bytes, and can't break the page.
+
 ## 1.2.1
 
 - **Viewer counts**: the Status page and `lulzycastctl status` show how many are watching
