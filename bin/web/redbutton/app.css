@@ -1,0 +1,38 @@
+/* Lulzycast red button: teletext in a 1280x720 HbbTV window. Cells are 26x26 px. */
+body { margin: 0; padding: 0; width: 1280px; height: 720px; overflow: hidden; background: transparent;
+       font-family: "Tiresias", "Tiresias Screenfont", Verdana, Arial, sans-serif; }
+.oipf { position: absolute; left: 0; top: 0; width: 0; height: 0; visibility: hidden; }
+#prompt { position: absolute; right: 70px; bottom: 50px; padding: 10px 18px; background: #000; color: #fff;
+          font-size: 22px; line-height: 26px; border-radius: 6px; display: none; }
+#prompt .dot { display: inline-block; width: 20px; height: 20px; border-radius: 10px; background: #e00;
+               margin-right: 10px; vertical-align: -3px; }
+#scr { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; background: #000; display: none; }
+#tt { position: absolute; left: 120px; top: 35px; width: 1040px; height: 650px; overflow: hidden; }
+#msg { position: absolute; left: 120px; top: 360px; width: 1040px; text-align: center; color: #fff; font-size: 26px; }
+.r { position: absolute; left: 0; width: 1040px; height: 26px; }
+.r s, .r i { position: absolute; top: 0; height: 26px; overflow: hidden; text-decoration: none; display: block; }
+.r u { text-decoration: none; }
+.r em { display: inline-block; width: 26px; text-align: center; font-style: normal;
+        font-family: "Tiresias", "Tiresias Screenfont", Verdana, Arial, sans-serif;
+        font-size: 23px; line-height: 26px; white-space: pre; font-weight: bold; }
+.r .dh { height: 52px; }
+.r .dh em { -webkit-transform: scale(1, 2); -moz-transform: scale(1, 2); -o-transform: scale(1, 2);
+            transform: scale(1, 2); -webkit-transform-origin: 50% 0; -moz-transform-origin: 50% 0;
+            -o-transform-origin: 50% 0; transform-origin: 50% 0; }
+.r .cn em { visibility: hidden; }
+.rev .r .cn em { visibility: visible; }
+.r i { width: 26px; }
+.r i b { position: absolute; width: 13px; height: 34%; }
+.r i .k0 { left: 0; top: 0; } .r i .k1 { left: 13px; top: 0; }
+.r i .k2 { left: 0; top: 33%; } .r i .k3 { left: 13px; top: 33%; }
+.r i .k4 { left: 0; top: 66%; } .r i .k5 { left: 13px; top: 66%; }
+.r i.sp b { width: 9px; height: 24%; margin: 2px 0 0 2px; }
+.f0 { color: #000; } .f1 { color: #f00; } .f2 { color: #0f0; } .f3 { color: #ff0; }
+.f4 { color: #00f; } .f5 { color: #f0f; } .f6 { color: #0ff; } .f7 { color: #fff; }
+.f0 b { background: #000; } .f1 b { background: #f00; } .f2 b { background: #0f0; } .f3 b { background: #ff0; }
+.f4 b { background: #00f; } .f5 b { background: #f0f; } .f6 b { background: #0ff; } .f7 b { background: #fff; }
+.b0 { background: #000; } .b1 { background: #f00; } .b2 { background: #0f0; } .b3 { background: #ff0; }
+.b4 { background: #00f; } .b5 { background: #f0f; } .b6 { background: #0ff; } .b7 { background: #fff; }
+.clk { position: absolute; top: 0; width: 208px; height: 26px; color: #ff0; font-size: 23px; line-height: 26px;
+       font-weight: bold; letter-spacing: 7px; }
+.ent { color: #0f0 !important; }

@@ -720,6 +720,9 @@ def generate_all(cfg: dict):
         atomic_write(os.path.join(runtime_dir, f"{ch_key}_nit.xml"), nit_xml)
         write_versioned(os.path.join(runtime_dir, f"{ch_key}_sdt.xml"),
                         lambda v, c=ch_cfg: build_sdt_xml(cfg, [c], ch_ts_id(cfg, c), v, eit=False))
+        if ch_cfg.get("hbbtv"):
+            write_versioned(os.path.join(runtime_dir, f"{ch_key}_ait.xml"),
+                            lambda v, k=ch_key, c=ch_cfg: build_ait_xml(cfg, k, c, v))
 
         events = parse_programmes(ch_cfg, progs_by_file.get(channel_epg_path(cfg, ch_cfg), {}).get(ch_cfg["xmltv_id"], []), now_utc)
         events_by_channel[ch_key] = events
@@ -746,6 +749,10 @@ def generate_all(cfg: dict):
             atomic_write(os.path.join(runtime_dir, f"mux_{name}_pat.xml"), build_mux_pat_xml(members, ts_id))
             write_versioned(os.path.join(runtime_dir, f"mux_{name}_sdt.xml"),
                             lambda v, members=members, ts_id=ts_id: build_sdt_xml(cfg, members, ts_id, v))
+    try:
+        build_redbutton(cfg)
+    except Exception as exc:   # never let the red button stop the SI/EIT
+        warn_once(f"red button: {exc}")
     return next_boundary
 
 
@@ -776,6 +783,48 @@ def build_sdt_xml(cfg: dict, members: list, ts_id: int, version: int = 0, eit: b
             + svcs + "  </SDT>\n</tsduck>\n")
 
 
+def build_ait_xml(cfg: dict, ch_key: str, ch_cfg: dict, version: int = 0) -> str:
+    """HbbTV AIT for a channel with "hbbtv": true: one autostart app, the red button page
+    on this server (<public_base_url>/redbutton/, or hbbtv.base_url)."""
+    h = cfg.get("hbbtv", {})
+    base = h.get("base_url") or cfg.get("http", {}).get("public_base_url", "").rstrip("/") + "/redbutton/"
+    q = {'"': "&quot;"}
+    org, app = int(h.get("org_id", 1)), int(ch_cfg["service_id"])
+    name = escape(h.get("app_name", "Text"), q)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<tsduck>\n'
+            f'  <AIT version="{version}" current="true" application_type="0x0010" test_application_flag="false">\n'
+            '    <application control_code="0x01">\n'
+            f'      <application_identifier organization_id="{org}" application_id="{app}"/>\n'
+            '      <transport_protocol_descriptor transport_protocol_label="1">\n'
+            f'        <http><url base="{escape(base, q)}"/></http>\n'
+            '      </transport_protocol_descriptor>\n'
+            '      <application_descriptor service_bound="true" visibility="3" application_priority="1">\n'
+            '        <profile application_profile="0x0000" version="1.1.1"/>\n'
+            '        <transport_protocol label="1"/>\n'
+            '      </application_descriptor>\n'
+            f'      <application_name_descriptor><language code="eng" application_name="{name}"/></application_name_descriptor>\n'
+            f'      <simple_application_location_descriptor initial_path="index.html?ch={ch_key}"/>\n'
+            '    </application>\n  </AIT>\n</tsduck>\n')
+
+
+def build_redbutton(cfg: dict) -> None:
+    """Red button web files (app + each hbbtv channel's pages) for nginx to serve."""
+    chans = {k: c for k, c in cfg["channels"].items() if c.get("hbbtv") and c.get("enabled", True)}
+    web = cfg.get("hbbtv", {}).get("web_dir", "/var/lib/lulzycast/redbutton")
+    if not chans and not os.path.isdir(web):
+        return
+    import redbutton
+    redbutton.install_app(web)
+    t = cfg.get("teletext", {})
+    guide = os.path.join(cfg["runtime_dir"], "teletext_guide.t42")
+    for k, c in chans.items():
+        files = [f for f in (c.get("teletext_file", t.get("file", "")), guide) if f]
+        redbutton.build_channel(web, k, files, t.get("header") or cfg.get("network_name", ""))
+    for name in os.listdir(web):
+        if os.path.isdir(os.path.join(web, name)) and name not in chans:
+            redbutton.remove_channel(web, name)
+
+
 def write_versioned(path: str, make) -> None:
     """Write make(version) to path. The version only goes up (mod 32) when the table
     really changes: receivers only re-read a table whose version number changed."""
@@ -783,7 +832,7 @@ def write_versioned(path: str, make) -> None:
     try:
         with open(path, "r", encoding="utf-8") as f:
             old = f.read()
-        m = re.search(r'<SDT version="(\d+)"', old)
+        m = re.search(r'<(?:SDT|AIT)\b[^>]*? version="(\d+)"', old)
         if m:
             version = int(m.group(1))
             if old == make(version):

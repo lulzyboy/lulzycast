@@ -51,6 +51,15 @@ sar_for() {
     BEGIN{split(a,r,":"); n=r[1]*h; d=r[2]*w; k=g(n,d); printf "%d/%d", n/k, d/k}'
 }
 
+# HbbTV red button (channels.json "hbbtv": true): the PMT gets an AIT stream (type 0x05
+# + application_signalling_descriptor) and the AIT from epg_generator.py (<ch>_ait.xml,
+# re-read live) is sent on AIT_PID. TVs with HbbTV then offer the red button app.
+HBB_PMT=(); HBB_AIT=()
+if [[ "${HBBTV:-0}" == 1 ]]; then
+  HBB_PMT=(--patch-xml "${RUNTIME_DIR}/${CH}_hbbtv_pmt.xml")
+  HBB_AIT=(-P inject --poll-files --pid "$AIT_PID" --bitrate 3000 --stuffing "${RUNTIME_DIR}/${CH}_ait.xml=1000")
+fi
+
 # One tsp SI + CBR chain: <muxrate> <control port> <multicast group>, TS on stdin.
 playout_tsp() {
   exec tsp \
@@ -63,7 +72,8 @@ playout_tsp() {
     -P filter --negate --pid 16 --pid 17 --pid 18 --pid 20 --stuffing \
     -P pat --ts-id "$TS_ID" --nit 16 \
     -P inject --poll-files --pid 17 --bitrate 4000 --stuffing "${RUNTIME_DIR}/${CH}_sdt.xml=500" \
-    -P pmt --service "$SERVICE_ID" \
+    -P pmt --service "$SERVICE_ID" "${HBB_PMT[@]}" \
+    "${HBB_AIT[@]}" \
     -P inject --poll-files --pid 16 --bitrate 3000 --stuffing "${RUNTIME_DIR}/${CH}_nit.xml=2000" \
     -P inject --poll-files --pid 20 --bitrate 1500 --stuffing "${RUNTIME_DIR}/tdt_tot.xml=5000" \
     -P timeref --system-synchronous \
@@ -264,8 +274,24 @@ esac
 # ---------------------------------------------------------------- playout
 # SI/EIT files must exist before tsp starts (normally done by ExecStartPre).
 if [[ ! -f "${RUNTIME_DIR}/${CH}_nit.xml" || ! -f "${RUNTIME_DIR}/${CH}_sdt.xml" || ! -f "${RUNTIME_DIR}/tdt_tot.xml" \
+      || ( "${HBBTV:-0}" == 1 && ! -f "${RUNTIME_DIR}/${CH}_ait.xml" ) \
       || ! -f "${RUNTIME_DIR}/eit_${CH}/schedule.xml" || ! -f "${RUNTIME_DIR}/${CH}_pf.bin" ]]; then
   /usr/bin/python3 "$BIN_DIR/epg_generator.py"
+fi
+
+if [[ "${HBBTV:-0}" == 1 ]]; then
+  cat > "${RUNTIME_DIR}/${CH}_hbbtv_pmt.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<tsduck>
+  <PMT>
+    <component x-node="add" elementary_PID="${AIT_PID}" stream_type="0x05">
+      <application_signalling_descriptor>
+        <application application_type="0x0010" AIT_version_number="0"/>
+      </application_signalling_descriptor>
+    </component>
+  </PMT>
+</tsduck>
+EOF
 fi
 
 # Tells lulzycastctl apply this playout takes its name from the SDT file (renames

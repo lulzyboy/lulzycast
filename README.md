@@ -402,6 +402,29 @@ schedule on row 23. `teletext.header` sets the name in the header row (default: 
 network name). These keys only affect the pages, so changing them restarts nothing.
 Your own pages (e.g. 100) stay in the T42 file: link to 200 from there.
 
+## HbbTV red button
+
+Tick **"HbbTV red button"** on a channel and smart TVs with HbbTV (most European sets,
+Freeview Play and Freesat ones included) show "Press RED for text" when they tune to it.
+RED opens the channel's teletext pages as an app: the same pages as the teletext (its T42
+file plus the guide pages), full screen. Number keys pick a page, up/down go to the
+next/previous one, left/right flip subpages, the coloured keys follow the page's links,
+OK reveals hidden text and BACK closes it.
+
+How it works: the channel's stream carries an AIT (the table that tells a TV "this channel
+has an app, it's at this address", on `ait_pid`, default video_pid+5) and nginx serves the
+app and the pages at `<public_base_url>/redbutton/`. epg_generator.py redraws the pages
+whenever the teletext or the guide changes, so they stay current. Turning it on or off
+restarts that channel once (its PMT changes); the address and the pages need no restart.
+
+* The TV needs internet: the app comes from your server, not from the broadcast.
+* It's for viewers who get your stream as DVB (e.g. an operator puts it on cable or
+  satellite). HTTP-TS and IPTV players (VLC, enigma2 ...) ignore it; they keep the
+  normal teletext.
+* `"hbbtv": {"base_url": "https://.../redbutton/"}` if the app is served from somewhere
+  else (then copy `/var/lib/lulzycast/redbutton/` there), `"app_name"` (default "Text"),
+  `"org_id"` (default 1), `"web_dir"` (default `/var/lib/lulzycast/redbutton`).
+
 ## Settings web page
 
 `lulzycast-web` (port 8088, started by `lulzycastctl apply`) edits channels.json from a browser:

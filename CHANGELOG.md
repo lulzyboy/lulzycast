@@ -28,6 +28,10 @@
   `python3-maxminddb`, which the installer adds). A geoblocked channel's own SRT port is
   served by the SRT server while it's geoblocked, so it's checked too. No restarts; nginx
   output is unchanged until a stream uses it.
+- **HbbTV red button** per channel (`"hbbtv": true`): smart TVs show "Press RED for text" and
+  open the channel's teletext pages as an app (number keys, coloured links, subpages). The
+  stream gets an AIT (`ait_pid`, default video_pid+5); nginx serves the app and the pages,
+  which epg_generator.py redraws from the T42 file and the guide pages.
 - Sources can force a streamlink protocol, e.g. `streamlink:httpstream://https://...` for a
   plain HTTP stream that needs a buffer.
 

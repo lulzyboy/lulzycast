@@ -87,7 +87,7 @@ B="$PREFIX/bin"; U=/etc/systemd/system
 fp() { (cat "$@" 2>/dev/null || true) | sha256sum; }
 fingerprints() {
   echo "playout=$(fp "$B/run_channel.sh" "$B/run_srt.sh" "$B/teletext.py" "$U/lulzycast-ts@.service" "$U/lulzycast-srt@.service")"
-  echo "epg=$(fp "$B/epg_generator.py" "$U/lulzycast-epg.service")"
+  echo "epg=$(fp "$B/epg_generator.py" "$B/redbutton.py" "$B"/web/redbutton/* "$U/lulzycast-epg.service")"
   echo "fetch=$(fp "$B/fetcher.py" "$U/lulzycast-fetch.service")"
   echo "relay=$(fp "$B/UdpServer" "$B/run_udphttp.sh" "$U/lulzycast-udphttp.service")"
   echo "srtshared=$(fp "$B/srt_server.py" "$U/lulzycast-srt-shared.service")"
@@ -100,11 +100,14 @@ declare -A before after
 while IFS='=' read -r k v; do before[$k]="$v"; done < <(fingerprints)
 install -d -m 755 "$PREFIX/bin" "$ETC" /var/lib/lulzycast /etc/nginx/snippets
 install -m 755 "$SRC"/bin/run_channel.sh "$SRC"/bin/run_srt.sh "$SRC"/bin/run_udphttp.sh "$SRC"/bin/run_mux.sh \
-               "$SRC"/bin/epg_generator.py "$SRC"/bin/fetcher.py "$SRC"/bin/teletext.py "$SRC"/bin/srt_server.py \
+               "$SRC"/bin/epg_generator.py "$SRC"/bin/redbutton.py "$SRC"/bin/fetcher.py "$SRC"/bin/teletext.py "$SRC"/bin/srt_server.py \
                "$SRC"/bin/muxd.py "$SRC"/bin/monitor.py "$SRC"/bin/webui.py \
                "$SRC"/bin/lulzycastctl "$PREFIX/bin/"
 install -d -m 755 "$PREFIX/bin/web"
 install -m 644 "$SRC"/bin/web/index.html "$SRC"/bin/web/app.js "$SRC"/bin/web/app.css "$PREFIX/bin/web/"
+install -d -m 755 "$PREFIX/bin/web/redbutton"
+install -m 644 "$SRC"/bin/web/redbutton/index.html "$SRC"/bin/web/redbutton/app.js "$SRC"/bin/web/redbutton/app.css \
+               "$PREFIX/bin/web/redbutton/"
 install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/VERSION" "$PREFIX/"
 [[ -f "$SRC/TUTORIAL.md" ]] && install -m 644 "$SRC/TUTORIAL.md" "$PREFIX/"
 install -m 644 "$SRC/config/channels.json.example" "$ETC/channels.json.example"
