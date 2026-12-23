@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
 
 - **Viewer counts**: the Status page and `lulzycastctl status` show how many are watching
   each channel and multiplex right now, over HTTP and on the shared SRT port;
