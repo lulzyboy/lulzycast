@@ -570,6 +570,11 @@ def render_nginx_map(cfg, cfg_path):
         lines += ["}", "", "# 1 = refuse; g = up to http.deny_if (see the /ts/ location)",
                   f'map "$lulzycast_ts_geo|{vr}|{cc_var}|{ip_var}" $lulzycast_ts_block {{',
                   '    "~^g" g;', '    "~^a\\|no\\|" 1;', '    "~^c\\|[^|]*\\|0\\|0$" 1;', "    default 0;"]
+    if any(c.get("hbbtv") for c in enabled_channels(cfg).values()):
+        lines += ["}", "",
+                  "# Red button page: HbbTV sets (\"HbbTV/\" in the user agent) get the HbbTV MIME type;",
+                  "# browsers the same page as application/xhtml+xml, which they display.",
+                  "map $http_user_agent $lulzycast_rb_page {", '    "~*hbbtv" index.html;', "    default index.xhtml;"]
     lines += ["}", "",
               "# Each HTTP-TS viewer is a full unicast stream: cap parallel streams per client IP.",
               "limit_conn_zone $binary_remote_addr zone=lulzycast_ts_perip:10m;", ""]
@@ -589,9 +594,16 @@ def render_nginx_snippet(cfg, cfg_path):
             "# HbbTV red button app + pages (written by epg_generator.py). HbbTV TVs want\n"
             "# the page as application/vnd.hbbtv.xhtml+xml.\n"
             "location = /redbutton { return 301 /redbutton/; }\n"
+            "location = /redbutton/ { rewrite ^ /redbutton/$lulzycast_rb_page last; }\n"
+            "location = /redbutton/index.html {\n"
+            "    if ($lulzycast_rb_page = index.xhtml) { rewrite ^ /redbutton/index.xhtml last; }\n"
+            f"    alias {web}/index.html;\n"
+            "    types { application/vnd.hbbtv.xhtml+xml html; }\n"
+            "    add_header Cache-Control no-cache always;\n"
+            "}\n"
             "location ^~ /redbutton/ {\n"
             f"    alias {web}/;\n"
-            "    types { application/vnd.hbbtv.xhtml+xml html; application/json json;\n"
+            "    types { application/vnd.hbbtv.xhtml+xml html; application/xhtml+xml xhtml; application/json json;\n"
             "            application/javascript js; text/css css; }\n"
             "    add_header Access-Control-Allow-Origin '*' always;\n"
             "    add_header Cache-Control no-cache always;\n"

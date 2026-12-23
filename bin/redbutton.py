@@ -236,7 +236,10 @@ def install_app(web_dir):
     for name in sorted(os.listdir(APP_DIR)):
         src, dst = os.path.join(APP_DIR, name), os.path.join(web_dir, name)
         with open(src, "r", encoding="utf-8") as f:
-            atomic_write(dst, f.read())
+            text = f.read()
+        atomic_write(dst, text)
+        if name == "index.html":        # the same page for desktop browsers (see the nginx map)
+            atomic_write(os.path.join(web_dir, "index.xhtml"), text)
 
 
 def build_channel(web_dir, ch, t42_paths, header=""):
