@@ -339,6 +339,16 @@ def geo_rule(s, global_on):
     return list(s.get("geo_countries") or []) if on else None
 
 
+def srt_takeover(cfg):
+    """{channel: srt_port} of the geoblocked channels whose own SRT port the SRT server
+    serves (so viewers there are checked too) instead of their own listener."""
+    if not cfg["srt"]["enabled"] or not cfg["srt"].get("per_channel_ports", True):
+        return {}
+    g = bool(cfg["srt"].get("geoblock"))
+    return {ch: int(c["srt_port"]) for ch, c in enabled_channels(cfg).items()
+            if not c.get("on_demand") and geo_rule(c, g) is not None}
+
+
 def http_geo_modes(cfg):
     """/ts/<key>.ts -> g (follow http.deny_if, as before), 0 (open), a (Access tab list) or
     c (own list), for every enabled stream; {} when no stream has a geo setting."""
@@ -840,6 +850,7 @@ def cmd_apply(args):
 
     want = set()
     per_channel = cfg["srt"]["enabled"] and cfg["srt"].get("per_channel_ports", True)
+    takeover = srt_takeover(cfg)
     ch_on_demand = set()
     for ch in chans:
         if chans[ch].get("on_demand"):
@@ -849,7 +860,7 @@ def cmd_apply(args):
             ch_on_demand.add(f"lulzycast-ts@{ch}.service")
             continue
         want.add(f"lulzycast-ts@{ch}.service")
-        if per_channel:
+        if per_channel and ch not in takeover:   # geoblocked: the SRT server serves its port
             want.add(f"lulzycast-srt@{ch}.service")
 
     run(["systemctl", "daemon-reload"])
@@ -876,7 +887,7 @@ def cmd_apply(args):
     else:
         run(["systemctl", "disable", "--now", "--quiet", "lulzycast-udphttp.service"], check=False)
 
-    shared = cfg["srt"]["enabled"] and int(cfg["srt"].get("shared_port") or 0)
+    shared = cfg["srt"]["enabled"] and (int(cfg["srt"].get("shared_port") or 0) or bool(takeover))
     shared_hash = digest({k: cfg["srt"].get(k) for k in ("shared_port", "max_clients", "latency_ms")})
     if shared:
         run(["systemctl", "enable", "--quiet", "lulzycast-srt-shared.service"])
@@ -983,7 +994,8 @@ def cmd_status(args):
         if not c.get("enabled", True):
             print(f"{ch:12} {c['service_name'][:18]:18} {c['service_id']:>4} (disabled)")
             continue
-        srt = (st(f"lulzycast-srt@{ch}.service")
+        srt = ("geo:" + st(f"lulzycast-srt-shared.service") if ch in srt_takeover(cfg) else
+               st(f"lulzycast-srt@{ch}.service")
                if cfg["srt"]["enabled"] and cfg["srt"].get("per_channel_ports", True) else "off")
         url = http_url(cfg, ch, c["http_mcast"]) if cfg["http"]["enabled"] else "-"
         tt = teletext_settings(cfg, c)

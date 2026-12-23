@@ -25,8 +25,9 @@
   follow the global setting, be geoblocked or open to everyone, with its own allowed
   countries if wanted (else the Access tab's). The SRT server checks the viewer's country in
   the handshake (new `srt.geoblock` for streams that follow the global setting; needs
-  `python3-maxminddb`, which the installer adds). No restarts; nginx output is unchanged
-  until a stream uses it.
+  `python3-maxminddb`, which the installer adds). A geoblocked channel's own SRT port is
+  served by the SRT server while it's geoblocked, so it's checked too. No restarts; nginx
+  output is unchanged until a stream uses it.
 - Sources can force a streamlink protocol, e.g. `streamlink:httpstream://https://...` for a
   plain HTTP stream that needs a buffer.
 

@@ -19,6 +19,12 @@ from the GeoIP2 database ("geoip_db", default GeoLite2-Country) through the
 python3-maxminddb package; without them geoblocked streams refuse everyone
 except whitelisted IPs. Config, access list and database are re-read live.
 
+A geoblocked channel's own SRT port (srt_port, normally its own listener) is
+served here too while it's geoblocked, so it's checked the same way: this
+server opens the port once the channel's own listener has let go of it (apply
+stops that one) and closes it again when the channel is no longer geoblocked.
+Any streamid is accepted there, as on the channel's own listener.
+
 Each channel's loopback multicast is joined only while it has clients and is
 fanned out to all of them (non-blocking sends: a slow client loses its own
 packets, never the others'). Connected clients and their SRT statistics are
@@ -228,6 +234,20 @@ class Geo:
         return (cc is not None and cc in (rule or a["countries"])), cc
 
 
+def takeover_ports(cfg):
+    """{srt_port: channel} for the channels whose own SRT port this server serves: always-on
+    channels with per-channel ports that are geoblocked for SRT (same rule as the ctl)."""
+    srt_c = cfg.get("srt", {})
+    if not srt_c.get("enabled", True) or not srt_c.get("per_channel_ports", True):
+        return {}
+    out = {}
+    for ch, c in cfg.get("channels", {}).items():
+        if c.get("enabled", True) and not c.get("on_demand") and c.get("srt_port") \
+                and geo_rule(c, bool(srt_c.get("geoblock"))) is not None:
+            out[int(c["srt_port"])] = ch
+    return out
+
+
 def peer_ip(peer):
     """'1.2.3.4:5000' / '[::1]:5000' -> the address."""
     host = peer.rsplit(":", 1)[0]
@@ -370,6 +390,8 @@ class Server:
         self.routes = Routes()
         self.geo = Geo()
         self.lock = threading.Lock()
+        self.extra = {}            # srt_port -> {"channel", "lsn"}: geoblocked channels' own ports
+        self.busy_logged = set()
         self.fanouts = {}
         self.clients = []
         self.cb = LISTEN_CB(self.on_listen)  # keep a reference
@@ -379,7 +401,8 @@ class Server:
         try:
             self.routes.reload()
             sid = (streamid or b"").decode(errors="replace")
-            route = self.routes.resolve(sid)
+            fixed = self.extra.get(opaque) if opaque else None   # a channel's own port: its channel
+            route = self.routes.resolve(fixed["channel"] if fixed else sid)
             peer = peer_str(peeraddr)
             if route is None:
                 log(f"reject {peer}: unknown streamid {sid!r}")
@@ -463,41 +486,77 @@ class Server:
                 f.write(data)
             os.replace(tmp, path)
 
-    def run(self):
-        cfg = self.routes.srt_cfg
-        self.port = int(cfg.get("shared_port") or 0)
-        if not self.port:
-            raise SystemExit("srt.shared_port is not set in channels.json")
-        srt.srt_startup()
+    def listener(self, port, latency, opaque=None):
+        """Bound + listening SRT socket on UDP <port>, or None (port busy)."""
         lsn = srt.srt_create_socket()
-        set_int(lsn, SRTO_LATENCY, int(cfg.get("latency_ms", 200)))
+        set_int(lsn, SRTO_LATENCY, int(latency))
         set_int(lsn, SRTO_PAYLOADSIZE, 1316)
-        addr = struct.pack("<H", socket.AF_INET) + struct.pack(">H", self.port) + bytes(12)
+        addr = struct.pack("<H", socket.AF_INET) + struct.pack(">H", port) + bytes(12)
         if srt.srt_bind(lsn, addr, len(addr)) < 0:
-            raise SystemExit(f"cannot bind UDP port {self.port}: {last_error()}")
-        srt.srt_listen_callback(lsn, self.cb, None)
+            err = last_error()
+            srt.srt_close(lsn)
+            return None, err
+        srt.srt_listen_callback(lsn, self.cb, opaque)
         if srt.srt_listen(lsn, 64) < 0:
-            raise SystemExit(f"listen failed: {last_error()}")
-        runtime = self.routes.cfg.get("runtime_dir", "/run/lulzycast-ts")
-        os.makedirs(runtime, exist_ok=True)
-        threading.Thread(target=self.status_loop, args=(os.path.join(runtime, "srt_clients.json"),),
-                         daemon=True).start()
-        log(f"SRT shared port {self.port} listening (latency {cfg.get('latency_ms', 200)} ms, "
-            f"max {cfg.get('max_clients', 50)} clients)")
+            err = last_error()
+            srt.srt_close(lsn)
+            return None, err
+        return lsn, None
+
+    def manage_loop(self):
+        """Open/close the geoblocked channels' own ports as the config changes (every 2 s)."""
+        while True:
+            try:
+                self.routes.reload()
+                with self.routes.lock:
+                    cfg = self.routes.cfg
+                want = takeover_ports(cfg)
+                for port, e in list(self.extra.items()):
+                    if want.get(port) != e["channel"]:
+                        self.extra.pop(port, None)
+                        srt.srt_close(e["lsn"])
+                        log(f"port {port} ({e['channel']}) handed back: no longer geoblocked")
+                for port, ch in want.items():
+                    if port in self.extra:
+                        continue
+                    c = cfg["channels"][ch]
+                    lat = c.get("srt_latency_ms", self.routes.srt_cfg.get("latency_ms", 200))
+                    self.extra[port] = {"channel": ch, "lsn": None}   # before listen: the callback looks it up
+                    lsn, err = self.listener(port, lat, port)
+                    if lsn is None:
+                        self.extra.pop(port, None)
+                        if port not in self.busy_logged:
+                            self.busy_logged.add(port)
+                            log(f"port {port} ({ch}) is geoblocked but still busy ({err}); retrying until its own listener stops")
+                        continue
+                    self.busy_logged.discard(port)
+                    self.extra[port]["lsn"] = lsn
+                    log(f"port {port} ({ch}) taken over: geoblocked, viewers checked here")
+                    threading.Thread(target=self.accept_loop, args=(lsn, port), daemon=True).start()
+            except Exception as e:
+                log(f"port manager error: {e}")
+            time.sleep(2)
+
+    def accept_loop(self, lsn, port=None):
         while True:
             addrbuf = ctypes.create_string_buffer(128)
             alen = ctypes.c_int(128)
             sock = srt.srt_accept(lsn, addrbuf, ctypes.byref(alen))
             if sock < 0:
+                if port is not None and (self.extra.get(port) or {}).get("lsn") != lsn:
+                    return            # port handed back
                 log(f"accept failed: {last_error()}")
                 time.sleep(0.5)
                 continue
+            fixed = self.extra.get(port) if port is not None else None
             sid = get_streamid(sock)
-            route = self.routes.resolve(sid)
+            route = self.routes.resolve(fixed["channel"] if fixed else sid)
             peer = peer_str(ctypes.addressof(addrbuf))
             if route is None:  # config changed between handshake and accept
                 srt.srt_close(sock)
                 continue
+            if fixed:
+                sid = f"port {port}" + (f" ({sid})" if sid else "")
             set_int(sock, SRTO_SNDSYN, 0)                       # never block the fan-out
             set_int64(sock, SRTO_INPUTBW, route["muxrate"] // 8)
             set_int(sock, SRTO_OHEADBW, 25)
@@ -508,6 +567,29 @@ class Server:
             log(f"connected {peer} streamid={sid!r} -> {route['name']} ({route['variant']}, {route['group']})")
             self.attach(client)
 
+    def run(self):
+        cfg = self.routes.srt_cfg
+        self.port = int(cfg.get("shared_port") or 0)
+        with self.routes.lock:
+            full = self.routes.cfg
+        if not self.port and not takeover_ports(full):
+            raise SystemExit("srt.shared_port is not set in channels.json (and no geoblocked channel ports)")
+        srt.srt_startup()
+        runtime = full.get("runtime_dir", "/run/lulzycast-ts")
+        os.makedirs(runtime, exist_ok=True)
+        threading.Thread(target=self.status_loop, args=(os.path.join(runtime, "srt_clients.json"),),
+                         daemon=True).start()
+        threading.Thread(target=self.manage_loop, daemon=True).start()
+        if not self.port:
+            log("no shared port: serving geoblocked channels' own ports only")
+            while True:
+                time.sleep(3600)
+        lsn, err = self.listener(self.port, int(cfg.get("latency_ms", 200)))
+        if lsn is None:
+            raise SystemExit(f"cannot listen on UDP port {self.port}: {err}")
+        log(f"SRT shared port {self.port} listening (latency {cfg.get('latency_ms', 200)} ms, "
+            f"max {cfg.get('max_clients', 50)} clients)")
+        self.accept_loop(lsn)
 
 if __name__ == "__main__":
     Server().run()

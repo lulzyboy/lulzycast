@@ -460,9 +460,10 @@ refuses with code 1403. For streams on *follow the global setting*, the global s
 is "Geoblock SRT (shared port)" in Settings → SRT (`"srt": {"geoblock": true}`), off by
 default. It needs `python3-maxminddb` (the installer adds it) and the country database
 (`"geoip_db"`, default `/usr/share/GeoIP/GeoLite2-Country.mmdb`); without them geoblocked
-streams refuse everyone but whitelisted IPs. The per-channel SRT ports (`srt_port`) can't
-check countries: turn them off (`"per_channel_ports": false`) if a geoblocked channel
-mustn't be reachable that way.
+streams refuse everyone but whitelisted IPs. A geoblocked channel's own SRT port
+(`srt_port`) is checked too: while it's geoblocked for SRT, `apply` stops its own listener
+and the SRT server serves that port instead (any streamid; viewers on it drop once at the
+switch), and hands it back when it isn't. `lulzycastctl status` shows `geo:active` for those.
 
 ## Monitoring and alerts
 
