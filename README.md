@@ -587,7 +587,8 @@ then the fault screen shows until the input is back (or a backup source is up).
 ## Operations
 
 ```sh
-lulzycastctl status                       # all channels, unit states, URLs
+lulzycastctl status                       # all channels, unit states, viewers (HTTP/SRT), URLs
+lulzycastctl clients                      # who's watching: HTTP per stream, SRT clients in detail
 lulzycastctl probe rock                  # 5 s analysis of the HTTP (MP2) variant, nothing written to disk
 lulzycastctl probe rock srt              # same for the SRT (AAC) variant
 sudo systemctl restart lulzycast-ts@rock # restart one channel's playout (both variants)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Viewer counts**: the Status page and `lulzycastctl status` show how many are watching
+  each channel and multiplex right now, over HTTP and on the shared SRT port;
+  `lulzycastctl clients` lists HTTP too. They're connections (one person on two channels
+  counts twice), read from the HTTP relay's log; nothing to set up.
+
 - **The playlist only lists what each viewer can watch** when streams have their own
   geoblocking: a UK viewer doesn't see a channel locked to Brazil, a Brazilian one does,
   whitelisted IPs see everything. Viewers outside the Access tab's countries now get the

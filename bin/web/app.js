@@ -269,6 +269,14 @@ async function review() {
 // ------------------------------------------------------------------ status
 function svcBadge(state) { return h("span", { class: "badge " + (state === "active" ? "ok" : state === "activating" ? "warn" : "bad") }, state); }
 
+function viewersCell(v) {
+  if (!v) return "–";
+  const parts = [];
+  if (v.http !== null && v.http !== undefined) parts.push(v.http + " HTTP");
+  if (v.srt) parts.push(v.srt + " SRT");
+  return h("span", { class: (v.http || v.srt) ? "" : "muted", title: "Connections right now (SRT: shared port only)" }, parts.join(" · ") || "–");
+}
+
 function pageStatus() {
   const st = status || { channels: {}, services: {} };
   const out = [h("h2", {}, "Status")];
@@ -294,6 +302,7 @@ function pageStatus() {
       h("td", {}, svcBadge(s.state || "unknown"), " ", health, m && !m.ok ? h("div", { class: "problems" }, m.problems.join("; ")) : null),
       h("td", { class: "small" }, mbps(c.muxrate), m && m.stuffing ? h("div", { class: "muted" }, "stuffing " + mbps(m.stuffing)) : null),
       h("td", {}, src),
+      h("td", { class: "small" }, viewersCell((st.viewers || {})[k])),
       h("td", { style: "text-align:right;white-space:nowrap" },
         h("button", { class: "b sm", onclick: () => showLogs(k) }, "Logs"), " ",
         h("button", { class: "b sm", onclick: () => modal("Restart " + (c.service_name || k) + "?",
@@ -302,8 +311,8 @@ function pageStatus() {
               toast(r.ok ? "Restarted " + k : "Restart failed: " + r.output, !r.ok); } }]) }, "Restart")));
   });
   out.push(h("div", { class: "card", style: "padding:4px 6px" }, h("table", {},
-    h("thead", {}, h("tr", {}, h("th", {}, "Channel"), h("th", {}, "State"), h("th", {}, "Bitrate"), h("th", {}, "Source"), h("th", {}))),
-    h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colspan: 5, class: "muted" }, "No channels yet: add one on the Channels page."))))));
+    h("thead", {}, h("tr", {}, h("th", {}, "Channel"), h("th", {}, "State"), h("th", {}, "Bitrate"), h("th", {}, "Source"), h("th", {}, "Viewers"), h("th", {}))),
+    h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colspan: 6, class: "muted" }, "No channels yet: add one on the Channels page."))))));
   const feeds = Object.entries(st.epg_feeds || {});
   if (feeds.length) {
     const users = (u) => Object.entries(orig.channels || {}).filter(([, c]) => c.epg_url === u).map(([k]) => k).join(", ") || "global";
@@ -313,7 +322,7 @@ function pageStatus() {
   }
   const muxes = Object.entries(orig.multiplexes || {});
   if (muxes.length) out.push(h("div", { class: "card", style: "padding:4px 6px" }, h("table", {},
-    h("thead", {}, h("tr", {}, h("th", {}, "Multiplex"), h("th", {}, "State"), h("th", {}, "Channels"))),
+    h("thead", {}, h("tr", {}, h("th", {}, "Multiplex"), h("th", {}, "State"), h("th", {}, "Channels"), h("th", {}, "Viewers"))),
     h("tbody", {}, muxes.map(([k, m]) => {
       const state = (st.muxes || {})[k] || "unknown";
       const od = m.on_demand !== false;
@@ -321,7 +330,8 @@ function pageStatus() {
         h("td", {}, h("div", {}, m.name || k), h("div", { class: "muted small mono" }, "/ts/" + k + ".ts")),
         h("td", {}, m.enabled === false ? h("span", { class: "badge" }, "disabled")
           : od && state !== "active" ? h("span", { class: "badge" }, "idle (starts when watched)") : svcBadge(state)),
-        h("td", { class: "small" }, (m.channels || []).join(", ")));
+        h("td", { class: "small" }, (m.channels || []).join(", ")),
+        h("td", { class: "small" }, viewersCell((st.viewers || {})[k])));
     })))));
   return out;
 }

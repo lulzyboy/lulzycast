@@ -223,6 +223,24 @@ def status(raw):
             res["epg_feeds"] = json.load(f)
     except (OSError, ValueError):
         res["epg_feeds"] = {}
+    groups = {ch.get("http_mcast"): c for c, ch in raw.get("channels", {}).items() if ch.get("http_mcast")}
+    groups.update({m.get("mcast"): n for n, m in raw.get("multiplexes", {}).items() if m.get("mcast")})
+    http = None
+    if raw.get("http", {}).get("enabled", True):
+        try:
+            import viewers
+            http = viewers.http_viewers(groups, "lulzycast-udphttp.service")
+        except ImportError:
+            pass
+    srt = {}
+    try:
+        with open(os.path.join(rundir, "srt_clients.json"), encoding="utf-8") as f:
+            for cl in json.load(f).get("clients", []):
+                srt[cl.get("channel")] = srt.get(cl.get("channel"), 0) + 1
+    except (OSError, ValueError, AttributeError):
+        pass
+    res["viewers"] = {k: {"http": None if http is None else http.get(k, 0), "srt": srt.get(k, 0)}
+                      for k in chans + muxes}
     for c in chans:
         src = None
         try:

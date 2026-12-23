@@ -1118,7 +1118,8 @@ def cmd_status(args):
     def st(u):
         return run(["systemctl", "is-active", u], check=False).stdout.strip() or "?"
 
-    print(f"{'channel':12} {'service':18} {'sid':>4} {'playout':9} {'srt':9} {'srt port':8} {'ttx':9} http url")
+    vc = viewer_counts(cfg)
+    print(f"{'channel':12} {'service':18} {'sid':>4} {'playout':9} {'viewers':8} {'srt':9} {'srt port':8} {'ttx':9} http url")
     for ch, c in cfg["channels"].items():
         if not c.get("enabled", True):
             print(f"{ch:12} {c['service_name'][:18]:18} {c['service_id']:>4} (disabled)")
@@ -1135,7 +1136,7 @@ def cmd_status(args):
         if c.get("on_demand"):
             play, srt = ("watched" if play == "active" else "idle"), "shared"
         print(f"{ch:12} {c['service_name'][:18]:18} {c['service_id']:>4} "
-              f"{play:9} {srt:9} {c['srt_port']:<8} {ttx:9} {url}")
+              f"{play:9} {fmt_viewers(vc[ch]):8} {srt:9} {c['srt_port']:<8} {ttx:9} {url}")
     print(f"\nepg: {st('lulzycast-epg.service')}   fetch: {st('lulzycast-fetch.service')}   http relay: "
           f"{st('lulzycast-udphttp.service') if cfg['http']['enabled'] else 'off'}   "
           f"playlist: {(base + '/ts/playlist.m3u' if cfg['http'].get('nginx', True) else PLAYLIST_FILE) if cfg['http']['enabled'] else '-'}")
@@ -1145,13 +1146,16 @@ def cmd_status(args):
             state = "on demand, " + ("running" if state == "active" else "idle")
         print(f"multiplex {name}: {state}, {len(m['channels'])} services ({m.get('variant', 'mp2')}), "
               f"{mux_rate(cfg, m) / 1e6:.1f} Mb/s - {http_url(cfg, name, m['mcast'])}  "
-              f"srt streamid={name}")
+              f"srt streamid={name}" + (f"  viewers {fmt_viewers(vc[name])}" if name in vc else ""))
     sp = int(cfg["srt"].get("shared_port") or 0)
     if cfg["srt"]["enabled"] and sp:
         n = len(read_clients(cfg).get("clients", []))
         print(f"shared SRT port {sp}: {st('lulzycast-srt-shared.service')}, {n} client(s) "
               f"- srt://<host>:{sp}?mode=caller&streamid=<channel>[/mp2]   (details: lulzycastctl clients)")
 
+    if cfg["http"]["enabled"]:
+        tot = [v["http"] for v in vc.values() if v["http"] is not None]
+        print(f"viewers = HTTP/SRT connections (shared SRT port only): {sum(tot) if tot else '?'} on HTTP now")
     print(monitor_summary(cfg, st))
 
 
@@ -1171,6 +1175,29 @@ def monitor_summary(cfg, st):
     return head + "PROBLEMS:\n" + "\n".join(f"  {ch}: {'; '.join(p)}" for ch, p in bad.items())
 
 
+def viewer_counts(cfg):
+    """{stream: {"http": n or None, "srt": n}} for every enabled channel and multiplex:
+    HTTP from the relay (viewers.py; None when it can't tell), SRT from the shared port."""
+    streams = {**{ch: c.get("http_mcast") for ch, c in enabled_channels(cfg).items()},
+               **{n: m["mcast"] for n, m in enabled_muxes(cfg).items()}}
+    http = None
+    if cfg["http"]["enabled"]:
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+            import viewers
+            http = viewers.http_viewers({g: k for k, g in streams.items() if g}, "lulzycast-udphttp.service")
+        except ImportError:
+            pass
+    srt = {}
+    for c in read_clients(cfg).get("clients", []):
+        srt[c.get("channel")] = srt.get(c.get("channel"), 0) + 1
+    return {k: {"http": None if http is None else http.get(k, 0), "srt": srt.get(k, 0)} for k in streams}
+
+
+def fmt_viewers(v):
+    return f"{'-' if v['http'] is None else v['http']}/{v['srt']}"
+
+
 def read_clients(cfg):
     try:
         with open(os.path.join(cfg["runtime_dir"], "srt_clients.json"), "r", encoding="utf-8") as f:
@@ -1182,6 +1209,14 @@ def read_clients(cfg):
 def cmd_clients(args):
     import datetime
     cfg = load(args.config)
+    if cfg["http"]["enabled"]:
+        vc = {k: v["http"] for k, v in viewer_counts(cfg).items()}
+        if any(v is None for v in vc.values()):
+            print("HTTP viewers: unknown (relay not running?)")
+        else:
+            on = {k: n for k, n in vc.items() if n}
+            print(f"HTTP viewers: {sum(on.values())} connection(s)"
+                  + (": " + ", ".join(f"{k} {n}" for k, n in on.items()) if on else ""))
     d = read_clients(cfg)
     if not d:
         print("shared SRT server not running (srt.shared_port not set?)")
