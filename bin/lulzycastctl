@@ -220,6 +220,13 @@ def validate(cfg):
             pids.append(tt["pid"])
             if not os.path.isfile(tt["file"]):
                 raise ConfigError(f"{ch}: teletext file not found: {tt['file']}")
+        if str(c.get("biss_key", "")).strip():
+            biss_cw(c, ch)
+            for k in ("biss_http", "biss_srt"):
+                if k in c and not isinstance(c[k], bool):
+                    raise ConfigError(f"{ch}: {k} must be true or false")
+            if audio_tracks(cfg, c) and c.get("biss_http", True) != c.get("biss_srt", True):
+                raise ConfigError(f"{ch}: with audio_tracks HTTP and SRT are one feed: scramble both or neither")
         if "hbbtv" in c and not isinstance(c["hbbtv"], bool):
             raise ConfigError(f"{ch}: hbbtv must be true or false")
         if c.get("hbbtv"):
@@ -314,6 +321,30 @@ def feed_group(cfg, c, variant):
     if audio_tracks(cfg, c):
         return c["http_mcast"] if cfg["http"]["enabled"] and c.get("http_mcast") else c["udp_mcast"]
     return c["http_mcast"] if variant == "http" else c["udp_mcast"]
+
+
+def biss_cw(c, ch="channel"):
+    """BISS-1 key as the 16 hex digits of the control word (receivers use the same 16):
+    a 12-digit session word gets its two checksum digits (positions 7-8 and 15-16)."""
+    k = re.sub(r"[\s:.-]", "", str(c.get("biss_key", ""))).upper()
+    if not re.fullmatch(r"[0-9A-F]{12}|[0-9A-F]{16}", k):
+        raise ConfigError(f"{ch}: biss_key must be 12 or 16 hex digits (0-9, A-F)")
+    if len(k) == 12:
+        b = bytes.fromhex(k)
+        k = (b[:3] + bytes([sum(b[:3]) & 255]) + b[3:] + bytes([sum(b[3:]) & 255])).hex().upper()
+    return k
+
+
+def biss_groups(cfg, c):
+    """Multicast groups of the channel's outputs that are BISS-scrambled."""
+    if not str(c.get("biss_key", "")).strip():
+        return []
+    g = set()
+    if c.get("biss_srt", True):
+        g.add(feed_group(cfg, c, "srt"))
+    if c.get("biss_http", True) and cfg["http"]["enabled"] and c.get("http_mcast"):
+        g.add(feed_group(cfg, c, "http"))
+    return sorted(g)
 
 
 def enabled_muxes(cfg):
@@ -558,6 +589,8 @@ def channel_env(cfg, ch):
         "SOURCE_REALTIME": 1 if c.get("source_realtime") else 0,
         "AC3_GAIN_DB": gain_str(c.get("ac3_gain_db", cfg.get("ac3_gain_db", 0))),
         "HTTP_MUXRATE": c.get("http_muxrate", c["muxrate"]),
+        "BISS_CW": biss_cw(c, ch) if biss_groups(cfg, c) else "",
+        "BISS_GROUPS": " ".join(biss_groups(cfg, c)),
         "HTTP_CONTROL_PORT": int(c["control_port"]) + 1,
         "HTTP_ACODEC": c.get("http_audio_codec", http["audio_codec"]),
         "HTTP_ABITRATE": c.get("http_audio_bitrate", http["audio_bitrate"]),

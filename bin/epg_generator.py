@@ -720,6 +720,10 @@ def generate_all(cfg: dict):
         atomic_write(os.path.join(runtime_dir, f"{ch_key}_nit.xml"), nit_xml)
         write_versioned(os.path.join(runtime_dir, f"{ch_key}_sdt.xml"),
                         lambda v, c=ch_cfg: build_sdt_xml(cfg, [c], ch_ts_id(cfg, c), v, eit=False))
+        if biss_on(ch_cfg, "http") or biss_on(ch_cfg, "srt"):   # SDT of the scrambled outputs
+            write_versioned(os.path.join(runtime_dir, f"{ch_key}_sdt_ca.xml"),
+                            lambda v, c=ch_cfg: build_sdt_xml(cfg, [c], ch_ts_id(cfg, c), v, eit=False,
+                                                              ca={c["service_id"]}))
         if ch_cfg.get("hbbtv"):
             write_versioned(os.path.join(runtime_dir, f"{ch_key}_ait.xml"),
                             lambda v, k=ch_key, c=ch_cfg: build_ait_xml(cfg, k, c, v))
@@ -748,7 +752,9 @@ def generate_all(cfg: dict):
                          build_nit_xml(cfg, members[0], services=members, ts_id=ts_id))
             atomic_write(os.path.join(runtime_dir, f"mux_{name}_pat.xml"), build_mux_pat_xml(members, ts_id))
             write_versioned(os.path.join(runtime_dir, f"mux_{name}_sdt.xml"),
-                            lambda v, members=members, ts_id=ts_id: build_sdt_xml(cfg, members, ts_id, v))
+                            lambda v, members=members, ts_id=ts_id, var="http" if m.get("variant", "mp2") == "mp2" else "srt":
+                            build_sdt_xml(cfg, members, ts_id, v,
+                                          ca={c["service_id"] for c in members if biss_on(c, var)}))
     try:
         build_redbutton(cfg)
     except Exception as exc:   # never let the red button stop the SI/EIT
@@ -764,7 +770,12 @@ def build_mux_pat_xml(members: list, ts_id: int) -> str:
             + progs + "  </PAT>\n</tsduck>\n")
 
 
-def build_sdt_xml(cfg: dict, members: list, ts_id: int, version: int = 0, eit: bool = True) -> str:
+def biss_on(c: dict, variant: str) -> bool:
+    """Is the channel's feed for this variant ('http' = MP2 / 'srt' = AAC) BISS-scrambled?"""
+    return bool(str(c.get("biss_key", "")).strip()) and c.get("biss_http" if variant == "http" else "biss_srt", True)
+
+
+def build_sdt_xml(cfg: dict, members: list, ts_id: int, version: int = 0, eit: bool = True, ca=()) -> str:
     """SDT actual for one TS: a channel (one service, eit=False as ffmpeg/tsp sdt made it
     before) or a multiplex. Written to a file tsp re-reads, so a rename goes on air live.
     Each service's provider is its own service_provider, else the global one."""
@@ -772,7 +783,7 @@ def build_sdt_xml(cfg: dict, members: list, ts_id: int, version: int = 0, eit: b
     flags = "true" if eit else "false"
     svcs = "".join(
         f'    <service service_id="{c["service_id"]}" EIT_schedule="{flags}" EIT_present_following="{flags}" '
-        f'running_status="running" CA_mode="false">\n'
+        f'running_status="running" CA_mode="{"true" if c["service_id"] in ca else "false"}">\n'
         f'      <service_descriptor service_type="0x01" '
         f'service_provider_name="{escape(c.get("service_provider") or cfg.get("service_provider", ""), q)}" '
         f'service_name="{escape(c["service_name"], q)}"/>\n'

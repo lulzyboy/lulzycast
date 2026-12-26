@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **BISS per channel** (`"biss_key"`, "BISS key" in the panel): scrambles the channel with
+  BISS-1 (DVB-CSA2, fixed key), with tick boxes for the SRT/multicast feed and HTTP. 12-digit
+  keys get their checksum digits; tables and the red button stay clear; the SDT marks it
+  scrambled; the monitor descrambles to check the sound.
+
 ## 1.2.2
 
 - Fix: the settings page failed to load (500 on /api/state), and `lulzycastctl status` and

@@ -425,6 +425,26 @@ restarts that channel once (its PMT changes); the address and the pages need no 
   else (then copy `/var/lib/lulzycast/redbutton/` there), `"app_name"` (default "Text"),
   `"org_id"` (default 1), `"web_dir"` (default `/var/lib/lulzycast/redbutton`).
 
+## BISS (scrambling a channel)
+
+Put a key in a channel's **"BISS key"** and its outputs are scrambled with BISS-1
+(DVB-CSA2 with a fixed key), the way operators protect satellite and contribution feeds.
+Receivers that take BISS keys (most satellite boxes, enigma2, professional IRDs) play it
+once the key is entered; nobody without it can.
+
+* The key is 12 or 16 hex digits. With 12, the two checksum digits are added: give
+  receivers the 16-digit version (`lulzycastctl env <channel>` shows it as `BISS_CW`).
+* Two tick boxes pick what's scrambled: **"Scramble SRT / multicast feed"** and **"Scramble
+  HTTP"**, both on by default. Untick HTTP to keep the HTTP links watchable in VLC and
+  browsers, which can't enter a key. With `audio_tracks` there's only one feed, so both
+  go together.
+* Video, audio and teletext are scrambled; the tables (PAT, PMT, SDT, EIT ...) and the red
+  button stay clear, as BISS expects. The SDT marks the channel scrambled on the scrambled
+  feeds, in multiplexes too.
+* Setting, changing or removing the key restarts that channel once.
+* The monitor descrambles its sample before checking the sound, so alerts still work.
+* BISS-1 only: no BISS-E (encrypted keys) and no other CA systems.
+
 ## Settings web page
 
 `lulzycast-web` (port 8088, started by `lulzycastctl apply`) edits channels.json from a browser:

@@ -60,8 +60,20 @@ if [[ "${HBBTV:-0}" == 1 ]]; then
   HBB_AIT=(-P inject --poll-files --pid "$AIT_PID" --bitrate 3000 --stuffing "${RUNTIME_DIR}/${CH}_ait.xml=1000")
 fi
 
-# One tsp SI + CBR chain: <muxrate> <control port> <multicast group>, TS on stdin.
+# BISS-1 (channels.json "biss_key"): outputs whose group is in BISS_GROUPS are
+# scrambled (DVB-CSA2, fixed control word read from a root-only file, so it isn't in
+# `ps`); video/audio/teletext only, PSI/SI and the AIT stay clear. Their SDT marks
+# the service scrambled (<ch>_sdt_ca.xml).
+BISS_FILE="${RUNTIME_DIR}/${CH}_biss.cw"
+
+# One tsp SI + CBR chain: <muxrate> <control port> <multicast group> [scrambled 0|1],
+# TS on stdin.
 playout_tsp() {
+  local sdt="${RUNTIME_DIR}/${CH}_sdt.xml" scr=()
+  if [[ "${4:-0}" == 1 ]]; then
+    sdt="${RUNTIME_DIR}/${CH}_sdt_ca.xml"
+    scr=(-P scrambler --dvb-csa2 --cw-file "$BISS_FILE" "$SERVICE_ID")
+  fi
   exec tsp \
     --realtime \
     --bitrate "$1" \
@@ -71,7 +83,7 @@ playout_tsp() {
     -I file \
     -P filter --negate --pid 16 --pid 17 --pid 18 --pid 20 --stuffing \
     -P pat --ts-id "$TS_ID" --nit 16 \
-    -P inject --poll-files --pid 17 --bitrate 4000 --stuffing "${RUNTIME_DIR}/${CH}_sdt.xml=500" \
+    -P inject --poll-files --pid 17 --bitrate 4000 --stuffing "${sdt}=500" \
     -P pmt --service "$SERVICE_ID" "${HBB_PMT[@]}" \
     "${HBB_AIT[@]}" \
     -P inject --poll-files --pid 16 --bitrate 3000 --stuffing "${RUNTIME_DIR}/${CH}_nit.xml=2000" \
@@ -80,6 +92,7 @@ playout_tsp() {
     -P eitinject --actual-schedule --files "${RUNTIME_DIR}/eit_${CH}/*.xml" --time system --bitrate 150000 \
     -P inject --poll-files --pid "$PF_PID" --bitrate 8000 "${RUNTIME_DIR}/${CH}_pf.bin=500" \
     -P sections --pid 18 --pid "$PF_PID" --output-pid 18 --null-pid-reuse \
+    "${scr[@]}" \
     -P pcradjust --bitrate "$1" \
     -P regulate --pcr-synchronous \
     -O ip --packet-burst 7 --enforce-burst --local-address 127.0.0.1 --ttl 1 "$3"
@@ -275,6 +288,7 @@ esac
 # SI/EIT files must exist before tsp starts (normally done by ExecStartPre).
 if [[ ! -f "${RUNTIME_DIR}/${CH}_nit.xml" || ! -f "${RUNTIME_DIR}/${CH}_sdt.xml" || ! -f "${RUNTIME_DIR}/tdt_tot.xml" \
       || ( "${HBBTV:-0}" == 1 && ! -f "${RUNTIME_DIR}/${CH}_ait.xml" ) \
+      || ( -n "${BISS_GROUPS:-}" && ! -f "${RUNTIME_DIR}/${CH}_sdt_ca.xml" ) \
       || ! -f "${RUNTIME_DIR}/eit_${CH}/schedule.xml" || ! -f "${RUNTIME_DIR}/${CH}_pf.bin" ]]; then
   /usr/bin/python3 "$BIN_DIR/epg_generator.py"
 fi
@@ -304,6 +318,12 @@ cleanup() {
 }
 trap cleanup TERM INT EXIT
 
+if [[ -n "${BISS_GROUPS:-}" ]]; then
+  (umask 077; printf '%s\n' "$BISS_CW" > "$BISS_FILE")
+else
+  rm -f "$BISS_FILE"
+fi
+
 # Output stage, one per output, started once.
 OUT_PIDS=()
 for k in "${!OUT_PORT[@]}"; do
@@ -313,7 +333,8 @@ for k in "${!OUT_PORT[@]}"; do
       -I ip --buffer-size 4194304 --local-address 127.0.0.1 "${OUT_PORT[$k]}" \
       -I fork "$(printf '%q ' "$BIN_DIR/run_channel.sh" "$CH" filler "$k")" \
       -O file \
-    | playout_tsp "${OUT_RATE[$k]}" "${OUT_PORT[$k]}" "${OUT_GROUP[$k]}" &
+    | playout_tsp "${OUT_RATE[$k]}" "${OUT_PORT[$k]}" "${OUT_GROUP[$k]}" \
+        "$([[ " ${BISS_GROUPS:-} " == *" ${OUT_GROUP[$k]} "* ]] && echo 1 || echo 0)" &
   OUT_PIDS+=($!)
 done
 

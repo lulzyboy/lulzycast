@@ -183,13 +183,19 @@ def check_channel(ch, cfg, mon):
             if num(pids.get(pid, {}), "bitrate") == 0:
                 problems[f"pid_{name}"] = f"{name} track missing (PID {pid})"
         first_audio = expect[tracks[0]]
+        listen = cap
+        if group in env.get("BISS_GROUPS", "").split() and env.get("BISS_CW"):   # scrambled: listen to it clear
+            listen = cap + ".clear.ts"
+            subprocess.run(["tsp", "-I", "file", cap, "-P", "descrambler", "--dvb-csa2", "--cw-file",
+                            os.path.join(rundir, f"{ch}_biss.cw"), env["SERVICE_ID"], "-O", "file", listen],
+                           capture_output=True, timeout=30)
         if num(pids.get(first_audio, {}), "bitrate"):
-            vol = max_volume(cap, first_audio)
+            vol = max_volume(listen, first_audio)
             info["audio_max_db"] = vol
             if vol is not None and vol < SILENCE_DB:
                 problems["silence"] = f"audio silent (peak {vol:.0f} dB over {secs} s)"
     finally:
-        for p in (cap, txt):
+        for p in (cap, txt, cap + ".clear.ts"):
             try:
                 os.remove(p)
             except OSError:
