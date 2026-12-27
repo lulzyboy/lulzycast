@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix: the monitor could report continuity errors a channel didn't have when the CPU was
+  busy (its capture lost packets in a too-small socket buffer). It now reads with a 4 MB
+  buffer, like the playout's own inputs.
+
 ## 1.2.9
 
 - **Channel order**: ▲ ▼ on each channel card in the panel, or `lulzycastctl move <id>

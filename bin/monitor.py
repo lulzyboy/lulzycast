@@ -151,7 +151,11 @@ def check_channel(ch, cfg, mon):
     except (OSError, ValueError):
         pass
     try:
-        subprocess.run(["tsp", "-I", "ip", "--local-address", "127.0.0.1", "--receive-timeout", "4000", group,
+        # a 4 MB socket buffer (like the playout's own inputs): with the default ~208 KB a
+        # busy CPU makes this capture lose packets and report continuity errors the
+        # channel doesn't have
+        subprocess.run(["tsp", "-I", "ip", "--buffer-size", "4194304", "--local-address", "127.0.0.1",
+                        "--receive-timeout", "4000", group,
                         "-P", "until", "--seconds", str(secs),
                         "-P", "analyze", "--normalized", "-o", txt, "-O", "file", cap],
                        capture_output=True, timeout=secs + 15)
