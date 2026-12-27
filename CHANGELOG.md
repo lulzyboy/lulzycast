@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.9
 
 - **Channel order**: ▲ ▼ on each channel card in the panel, or `lulzycastctl move <id>
   up|down|top|bottom|<position>|<other id>`. Sets the playlist order; restarts nothing.
