@@ -523,7 +523,7 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def log_message(self, fmt, *args):
-        if self.path.startswith("/api/subtitles") and len(args) > 1 and str(args[1]) == "200":
+        if getattr(self, "path", "").startswith("/api/subtitles") and len(args) > 1 and str(args[1]) == "200":
             return   # the OBS script sends every 30 s: log only failures
         if self.command != "GET":
             log(f"{self.client_address[0]} {fmt % args}")

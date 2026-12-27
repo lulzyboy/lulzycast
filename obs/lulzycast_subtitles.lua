@@ -17,7 +17,7 @@ local S = {
     extract = true, ffmpeg = "ffmpeg", every = 30,
 }
 local st = { file = nil, last_send = 0, last_pos = 0, playing = false,
-             tried = {}, last_resp = "", srt_for = {} }
+             tried = {}, last_resp = "", srt_for = {}, said = {}, sent_at = nil }
 
 local WIN = package.config:sub(1, 1) == "\\"
 local TMP = (WIN and (os.getenv("TEMP") or "C:\\Windows\\Temp") or "/tmp")
@@ -26,6 +26,9 @@ local RESP = TMP .. SEP .. "lulzycast_subtitles_resp.txt"
 local BODY = TMP .. SEP .. "lulzycast_subtitles_body.srt"
 
 local function log(msg) obs.script_log(obs.LOG_INFO, msg) end
+local function once(msg)   -- the same problem is logged once, not every second
+    if not st.said[msg] then st.said[msg] = true; log(msg) end
+end
 
 -- ---------------------------------------------------------------- run a program (no window)
 local spawn
@@ -52,7 +55,7 @@ int MultiByteToWideChar(unsigned int, uint32_t, const char*, int, uint16_t*, int
         si.cb = ffi.sizeof(si)
         -- CREATE_NO_WINDOW
         if ffi.C.CreateProcessW(nil, wide(table.concat(parts, " ")), nil, nil, 0, 0x08000000, nil, nil, si, pi) == 0 then
-            log("could not start " .. args[1])
+            log("could not start " .. args[1] .. " (is it installed / in PATH?)")
             return
         end
         ffi.C.CloseHandle(pi.thread)
@@ -85,6 +88,7 @@ local function find_srt(path)
     for _, n in ipairs(names) do
         if obs.os_file_exists(n) then st.srt_for[path] = n; return n end
     end
+    once("no subtitles for " .. basename(path) .. ": looked for " .. table.concat(names, ", ", 1, #names - 1))
     if S.extract and not st.tried[path] then
         st.tried[path] = true
         local out = names[#names]
@@ -101,7 +105,10 @@ local function endpoint()
 end
 
 local function send(path, pos)
-    if S.url == "" or S.channel == "" or S.key == "" then return end
+    if S.url == "" or S.channel == "" or S.key == "" then
+        once("fill in the panel address, channel id and subtitle key in the script settings")
+        return
+    end
     local args = { "curl", "-s", "-m", "20", "-o", RESP, "-H", "X-Subtitle-Key: " .. S.key }
     local url = endpoint()
     if path then
@@ -118,15 +125,19 @@ local function send(path, pos)
         table.insert(args, "-d"); table.insert(args, "")
     end
     table.insert(args, url)
+    os.remove(RESP)
     spawn(args)
-    st.last_send = os.time()
+    st.last_send, st.sent_at = os.time(), os.time()
 end
 
 local function check_resp()
     local r = obs.os_quick_read_utf8_file(RESP)
-    if r and r ~= "" and r ~= st.last_resp then
-        st.last_resp = r
-        log("server: " .. r)
+    if r and r ~= "" then
+        st.sent_at = nil
+        if r ~= st.last_resp then st.last_resp = r; log("server: " .. r) end
+    elseif st.sent_at and os.time() - st.sent_at > 25 then
+        st.sent_at = nil
+        log("no answer from " .. endpoint():gsub("//[^/@]*@", "//") .. " (address, password or network?)")
     end
 end
 
@@ -134,13 +145,19 @@ end
 local function tick()
     check_resp()
     local src = obs.obs_get_source_by_name(S.source)
-    if src == nil then return end
+    if src == nil then
+        once("no source called '" .. S.source .. "': pick the Media Source in the script settings")
+        return
+    end
     local playing = obs.obs_source_media_get_state(src) == obs.OBS_MEDIA_STATE_PLAYING
     local pos = obs.obs_source_media_get_time(src)
     local settings = obs.obs_source_get_settings(src)
     local file = obs.obs_data_get_string(settings, "local_file")
     obs.obs_data_release(settings)
     obs.obs_source_release(src)
+    if playing and file == "" then
+        once("'" .. S.source .. "' isn't playing a local file (only a Media Source with a local file works)")
+    end
     if playing and file ~= "" then
         local restarted = pos + 2000 < st.last_pos       -- looped back to the start
         if file ~= st.file or restarted or not st.playing or os.time() - st.last_send >= S.every then
@@ -196,7 +213,8 @@ function script_update(s)
     S.folder = obs.obs_data_get_string(s, "folder")
     S.extract = obs.obs_data_get_bool(s, "extract")
     S.ffmpeg = obs.obs_data_get_string(s, "ffmpeg")
-    st.last_send = 0   -- send again with the new settings
+    st.last_send, st.said = 0, {}   -- send again with the new settings
+    log("settings: source '" .. S.source .. "', channel '" .. S.channel .. "'")
 end
 
 function script_load(s)
