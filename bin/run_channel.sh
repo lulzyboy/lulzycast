@@ -98,12 +98,14 @@ playout_tsp() {
     -O ip --packet-burst 7 --enforce-burst --local-address 127.0.0.1 --ttl 1 "$3"
 }
 
-# PIDs by output stream index: 0 = video, then the audio track(s), then teletext.
+# PIDs by output stream index: 0 = video, then the audio track(s), then teletext
+# (then the DVB subtitle track, which teletext.py sends beside it).
 stream_ids() {  # <with teletext 0|1> <pid of each audio track...>
   local tt=$1 i=1; shift
   printf '%s\n' -streamid "0:${VIDEO_PID}"
   for pid in "$@"; do printf '%s\n' -streamid "${i}:${pid}"; i=$((i + 1)); done
   [[ "$tt" == 1 ]] && printf '%s\n' -streamid "${i}:${TT_PID}"
+  [[ "$tt" == 1 && "${DVBSUB:-0}" == 1 ]] && printf '%s\n' -streamid "$((i + 1)):${DVBSUB_PID}"
   return 0
 }
 
@@ -154,7 +156,7 @@ build_out() {  # <k> <with teletext 0|1>
   # this every teletext packet is clamped from then on (Non-monotonic DTS flood).
   # setts unwraps it: each PTS/DTS is moved by the multiple of 2^33 that puts it
   # nearest the previous output timestamp (a no-op except at the wrap).
-  [[ "$tt" == 1 ]] && ttmap=(-map 1:0 -c:s copy -bsf:s 'setts=pts=if(eq(PREV_OUTPTS\,NOPTS)\,PTS\,PTS+8589934592*round((PREV_OUTPTS-PTS)/8589934592)):dts=if(eq(PREV_OUTDTS\,NOPTS)\,DTS\,DTS+8589934592*round((PREV_OUTDTS-DTS)/8589934592))')
+  [[ "$tt" == 1 ]] && ttmap=(-map 1:0 $([[ "${DVBSUB:-0}" == 1 ]] && echo "-map 1:1") -c:s copy -bsf:s 'setts=pts=if(eq(PREV_OUTPTS\,NOPTS)\,PTS\,PTS+8589934592*round((PREV_OUTPTS-PTS)/8589934592)):dts=if(eq(PREV_OUTDTS\,NOPTS)\,DTS\,DTS+8589934592*round((PREV_OUTDTS-DTS)/8589934592))')
   if [[ -n "$AUDIO_TRACKS" ]]; then
     # every audio track from the same decoded source: shared timestamps, in sync
     local mp2codec="libtwolame"; [[ "$HTTP_ACODEC" == mp2 ]] && mp2codec=mp2
@@ -529,6 +531,15 @@ while true; do
     [[ "${TT_PAGES:-1}" == 1 ]] && TT_SRC=("$TT_FILE" "${RUNTIME_DIR}/teletext_guide.t42")
     # live subtitle page: schedule written by lulzycast-web when the OBS script sends a file
     [[ "${SUBTITLES:-0}" == 1 ]] && TT_ARGS+=(--subtitles "${RUNTIME_DIR}/${CH}_subtitles.json" --subtitle-page "${SUBTITLE_PAGE:-888}")
+    # DVB subtitle track: drawn with Pillow; without it teletext.py has no second stream,
+    # so ffmpeg must not map one
+    if [[ "${SUBTITLES:-0}" == 1 && "${DVBSUB:-0}" == 1 ]]; then
+      if /usr/bin/python3 -c "import PIL" 2>/dev/null; then
+        TT_ARGS+=(--dvbsub-pid "$DVBSUB_PID" --dvbsub-format "$FMT_FILE")
+      else
+        echo "lulzycast-ts@${CH}: no DVB subtitle track: python3-pil is not installed" >&2; DVBSUB=0
+      fi
+    fi
     /usr/bin/python3 "$BIN_DIR/teletext.py" "${TT_SRC[@]}" "${TT_ARGS[@]}" &
     ITER_PIDS+=($!)
     TT_INPUT=(-thread_queue_size 1024 -probesize 65536 -analyzeduration 500000 -f mpegts -i "file:$TT_FIFO")

@@ -218,6 +218,12 @@ def validate(cfg):
         tt = teletext_settings(cfg, c)
         if tt["enabled"]:
             pids.append(tt["pid"])
+        if tt["dvb"]:
+            pids.append(tt["dvb_pid"])
+            if not _HAVE_PIL and tt["dvb_pid"] not in _WARNED and any(a in ("check", "apply") for a in sys.argv[1:]):
+                _WARNED.add(tt["dvb_pid"])
+                print(f"warning: {ch}: no DVB subtitle track until python3-pil is installed (page "
+                      f"{tt['subtitle_page']} still works)", file=sys.stderr)
         validate_subtitles(c, ch, {int(x["teletext_guide_page"]) for x in cfg["channels"].values()
                                    if str(x.get("teletext_guide_page", "")).isdigit()})
         if tt["pages"]:
@@ -237,7 +243,8 @@ def validate(cfg):
             if not cfg["http"]["enabled"] and not cfg.get("hbbtv", {}).get("base_url"):
                 raise ConfigError(f"{ch}: the red button (hbbtv) needs http.enabled, or hbbtv.base_url")
         if len(set(pids)) != len(pids):
-            raise ConfigError(f"{ch}: pmt_pid, video_pid, audio_pid, ac3_pid/aac_pid, teletext_pid and ait_pid must differ")
+            raise ConfigError(f"{ch}: pmt_pid, video_pid, audio_pid, ac3_pid/aac_pid, teletext_pid, ait_pid "
+                              "and subtitle_dvb_pid must differ")
         for p in pids:
             if not 32 <= int(p) <= 8190 or int(p) in RESERVED_PIDS:
                 raise ConfigError(f"{ch}: PID {p} must be in 32..8190")
@@ -293,6 +300,8 @@ def teletext_settings(cfg, c):
         "pages": bool(enabled and f),             # ... with the .t42 + guide pages
         "subtitles": subs,                        # ... with the live subtitle page
         "subtitle_page": int(c.get("subtitle_page", SUBTITLE_PAGE)),
+        "dvb": subs and bool(c.get("subtitle_dvb", True)),            # ... + a DVB subtitle track
+        "dvb_pid": int(c.get("subtitle_dvb_pid", int(c["video_pid"]) + 6)),
         "file": f,
         "pid": int(c.get("teletext_pid", int(c["video_pid"]) + 2)),
         "language": c.get("teletext_language", t.get("language", "eng")),
@@ -302,10 +311,15 @@ def teletext_settings(cfg, c):
 
 
 SUBTITLE_PAGE = 888
+try:
+    import importlib.util as _ilu
+    _HAVE_PIL = _ilu.find_spec("PIL") is not None   # DVB subtitles are drawn with Pillow
+except (ImportError, ValueError):
+    _HAVE_PIL = False
 
 
 def validate_subtitles(c, ch, guide_pages):
-    for k in ("subtitles",):
+    for k in ("subtitles", "subtitle_dvb"):
         if k in c and not isinstance(c[k], bool):
             raise ConfigError(f"{ch}: {k} must be true or false")
     if "subtitle_page" in c:
@@ -526,6 +540,7 @@ def validate_muxes(cfg, seen):
                                   f"{c.get('ts_id', cfg['ts_id'])}, multiplex has {m['ts_id']}")
             tt = teletext_settings(cfg, c)
             for pid in ([c["pmt_pid"], c["video_pid"], c["audio_pid"]] + ([tt["pid"]] if tt["enabled"] else [])
+                        + ([tt["dvb_pid"]] if tt["dvb"] else [])
                         + ([ait_pid(c)] if c.get("hbbtv") else [])):
                 if int(pid) in pids:
                     raise ConfigError(f"multiplex '{name}': PID {pid} used by both '{pids[int(pid)]}' and '{key}'")
@@ -635,6 +650,8 @@ def channel_env(cfg, ch):
         "TT_PAGES": 1 if tt["pages"] else 0,
         "SUBTITLES": 1 if tt["subtitles"] else 0,
         "SUBTITLE_PAGE": tt["subtitle_page"],
+        "DVBSUB": 1 if tt["dvb"] else 0,
+        "DVBSUB_PID": tt["dvb_pid"],
         "TT_FILE": tt["file"],
         "TT_PID": tt["pid"],
         "HBBTV": 1 if c.get("hbbtv") else 0,

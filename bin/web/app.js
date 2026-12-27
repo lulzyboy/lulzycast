@@ -480,6 +480,8 @@ function channelCard(k, c) {
         hint: "This channel's today page (and 7-day schedule) on every channel that carries teletext." }),
       field(c, "subtitles", "Subtitles from OBS (teletext page, also a subtitle track)", { type: "bool", wide: true,
         hint: "Run the Lulzycast OBS subtitle script on the PC playing the files. Works with teletext off too. Changing it restarts the channel once." }),
+      field(c, "subtitle_dvb", "Also as a DVB subtitle track (what most TVs' Subtitles button shows)", { type: "bool", def: true, wide: true,
+        hint: "Drawn as pictures, so accents and \u266a show too. Needs python3-pil on the server. Changing it restarts the channel once." }),
       h("div", { class: "row" },
         field(c, "subtitle_page", "Subtitle page", { type: "number", placeholder: "888", hint: "Changing it restarts the channel once." }),
         field(c, "subtitle_delay", "Subtitle delay (seconds)", { type: "decimal", min: "0", max: "60", placeholder: "1.0",
@@ -505,7 +507,8 @@ function channelCard(k, c) {
         field(c, "audio_pid", tracks.includes("mp2") || !tracks.length ? "Audio PID (MP2 / main audio)" : "Audio PID", { type: "number" }),
         field(c, "teletext_pid", "Teletext PID", { type: "number", placeholder: auto(2) }),
         tracks.includes("ac3") ? field(c, "ac3_pid", "AC-3 PID", { type: "number", placeholder: auto(3) }) : null,
-        tracks.includes("aac") ? field(c, "aac_pid", "AAC PID", { type: "number", placeholder: auto(4) }) : null),
+        tracks.includes("aac") ? field(c, "aac_pid", "AAC PID", { type: "number", placeholder: auto(4) }) : null,
+        c.subtitles ? field(c, "subtitle_dvb_pid", "DVB subtitle PID", { type: "number", placeholder: auto(6) }) : null),
       h("div", { class: "mono muted small", style: "margin-top:6px" }, "Addresses (Raw JSON page): " + (addrs || "—"))));
 }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **DVB subtitle track** for subtitles from OBS (`"subtitle_dvb"`, on by default): the
+  same lines as a DVB subtitle track (EN 300 743), drawn at the channel's resolution in
+  white with a black outline, so TVs' Subtitles button finds them and accents and ♪ show.
+  Its own PID (`subtitle_dvb_pid`, default video_pid+6). Needs python3-pil (the
+  installer adds it); without it only the teletext page goes out.
+
 ## 1.2.5
 
 - Subtitles from OBS: the OBS script now says in its log why it isn't sending (settings

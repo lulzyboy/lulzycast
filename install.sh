@@ -47,6 +47,9 @@ command -v python3 >/dev/null || need+=(python3)
 command -v ffmpeg  >/dev/null || need+=(ffmpeg)
 # country lookups for geoblocking on the shared SRT port (small; unused until you geoblock)
 python3 -c "import maxminddb" 2>/dev/null || need+=(python3-maxminddb)
+# DVB subtitle track for subtitles from OBS: text drawn with Pillow in DejaVu Sans
+python3 -c "import PIL" 2>/dev/null || need+=(python3-pil)
+[[ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]] || need+=(fonts-dejavu-core)
 [[ ${#need[@]} -eq 0 ]] || apt_install "${need[@]}"
 # (outputs captured first: with pipefail, "grep -q" closing the pipe early fails the check)
 encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"

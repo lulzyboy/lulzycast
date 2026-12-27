@@ -20,6 +20,12 @@ sends a subtitle file: {"t0": unix time of media position 0, "delay": seconds,
 "cues": [[start, end, text], ...]}. The line due at now - delay - t0 is sent
 as soon as it changes (boxed, double height, at the bottom), and cleared when
 it ends. A FILE not refreshed for SUB_STALE seconds counts as stopped.
+
+--dvbsub-pid adds the same lines as a DVB subtitle track (ETSI EN 300 743) on
+that PID: drawn with Pillow (python3-pil) in white with a black outline, bottom
+centre, at the channel's resolution (--dvbsub-format: the "W H ..." file
+run_channel.sh learns; 720x576 until it exists). Without Pillow there is no
+DVB track, the teletext page still works.
 """
 
 import argparse
@@ -124,6 +130,7 @@ class TSWriter:
         self.out, self.pid, self.pmt_pid, self.sid = out, pid, pmt_pid, service_id
         self.language, self.pages = language, pages
         self.sub_page = None   # (magazine, page byte) of the live subtitle page
+        self.dvb_pid, self.dvb_hd = None, False
         self.cc = {}
 
     def packet(self, pid, payload, pusi):
@@ -139,6 +146,23 @@ class TSWriter:
         pcr = bytes([(base >> 25) & 0xFF, (base >> 17) & 0xFF, (base >> 9) & 0xFF,
                      (base >> 1) & 0xFF, ((base & 1) << 7) | 0x7E, 0x00])
         return bytes([0x47, self.pid >> 8, self.pid & 0xFF, 0x20 | cc, 183, 0x10]) + pcr + b"\xFF" * 176
+
+    def packet_af(self, pid, payload, pusi):
+        """Like packet(), but a short payload is padded with adaptation-field stuffing (PES)."""
+        if len(payload) >= 184:
+            return self.packet(pid, payload, pusi)
+        cc = self.cc.get(pid, 0)
+        self.cc[pid] = (cc + 1) & 0x0F
+        af = 183 - len(payload)
+        afb = bytes([af]) + ((b"\x00" + b"\xFF" * (af - 1)) if af else b"")
+        return bytes([0x47, (0x40 if pusi else 0) | (pid >> 8), pid & 0xFF, 0x30 | cc]) + afb + payload
+
+    def dvb_pes(self, pts, payload):
+        p = pts & ((1 << 33) - 1)
+        pts_b = bytes([0x21 | ((p >> 29) & 0x0E), (p >> 22) & 0xFF, 0x01 | ((p >> 14) & 0xFE),
+                       (p >> 7) & 0xFF, 0x01 | ((p << 1) & 0xFE)])
+        pes = b"\x00\x00\x01\xBD" + (len(payload) + 8).to_bytes(2, "big") + bytes([0x84, 0x80, 0x05]) + pts_b + payload
+        return b"".join(self.packet_af(self.dvb_pid, pes[i:i + 184], i == 0) for i in range(0, len(pes), 184))
 
     def section(self, pid, table):
         return self.packet(pid, b"\x00" + table + crc32_mpeg(table).to_bytes(4, "big"), True)
@@ -163,6 +187,11 @@ class TSWriter:
             entries += self.language.encode()[:3] + bytes([(ttype << 3) | (mag & 7), page])
         desc = bytes([0x56, len(entries)]) + entries
         es = bytes([0x06]) + (0xE000 | self.pid).to_bytes(2, "big") + (0xF000 | len(desc)).to_bytes(2, "big") + desc
+        if self.dvb_pid:
+            # subtitling_descriptor: language, type 0x10 (normal) / 0x14 (normal, HD), pages 1/1
+            sd = self.language.encode()[:3] + bytes([0x14 if self.dvb_hd else 0x10, 0, 1, 0, 1])
+            sd = bytes([0x59, len(sd)]) + sd
+            es += bytes([0x06]) + (0xE000 | self.dvb_pid).to_bytes(2, "big") + (0xF000 | len(sd)).to_bytes(2, "big") + sd
         body = self.sid.to_bytes(2, "big") + bytes([0xC1, 0x00, 0x00]) + \
             (0xE000 | self.pid).to_bytes(2, "big") + (0xF000).to_bytes(2, "big") + es
         pmt = bytes([0x02, 0xB0 | ((len(body) + 4) >> 8), (len(body) + 4) & 0xFF]) + body
@@ -189,12 +218,19 @@ class TSWriter:
 
 
 # ------------------------------------------------------------------ live subtitles
+def clean_cue(text):
+    """Drop SRT/ASS markup: <i>, <font ...>, {\\an8}; decode &amp; etc."""
+    import html
+    import re
+    return re.sub(r"\{[^}]*\}", "", re.sub(r"<[^>]*>", "", html.unescape(text)))
+
+
 def sub_text(text):
     """Cue text -> lines of teletext bytes (English G0), wrapped to SUB_WIDTH."""
     import html
     import re
     import unicodedata
-    text = re.sub(r"\{[^}]*\}", "", re.sub(r"<[^>]*>", "", html.unescape(text)))  # <i>, {\\an8}
+    text = clean_cue(text)
     out = []
     for para in text.replace("\r", "").split("\n"):
         words, line = para.split(), ""
@@ -276,18 +312,185 @@ class Subtitles:
                 print(f"teletext: subtitles: cannot read {self.path}: {e}", file=sys.stderr, flush=True)
             self.mtime, self.cues = None, []
 
-    def due(self):
-        """Packets to send now (None if the page is already right)."""
+    def current(self):
+        """Index of the cue due now, or None."""
         import bisect
         pos = time.time() - self.delay - self.t0
         i = bisect.bisect_right(self.cues, (pos, float("inf"), "")) - 1
-        cur = i if i >= 0 and self.cues[i][1] > pos else None
+        return i if i >= 0 and self.cues[i][1] > pos else None
+
+    def due(self):
+        """Packets to send now (None if the page is already right)."""
+        cur = self.current()
         if cur is not None and cur == self.shown:
             return None
         if cur is None and self.shown is None:
             return None
         self.shown = cur
         return sub_page_packets(self.mag, self.page, sub_text(self.cues[cur][2]) if cur is not None else [])
+
+
+# ------------------------------------------------------------------ DVB subtitles
+DVB_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+DVB_REFRESH = 5.0     # resend the shown subtitle (acquisition point) for viewers tuning in
+
+
+class BitWriter:
+    def __init__(self):
+        self.v, self.n = 0, 0
+
+    def put(self, value, bits):
+        self.v, self.n = (self.v << bits) | (value & ((1 << bits) - 1)), self.n + bits
+
+    def bytes(self):
+        pad = (-self.n) % 8
+        return (self.v << pad).to_bytes((self.n + pad) // 8, "big")
+
+
+def rle4(row):
+    """One line of 4-bit pixel indices -> EN 300 743 4-bit/pixel code string + end of line."""
+    import itertools
+    w = BitWriter()
+    for c, grp in itertools.groupby(row):
+        n = sum(1 for _ in grp)
+        while n > 0:
+            if n >= 25:
+                k = min(n, 280); w.put(0, 4); w.put(0b1111, 4); w.put(k - 25, 8); w.put(c, 4)
+            elif n >= 10:
+                k = n; w.put(0, 4); w.put(0b1110, 4); w.put(k - 9, 4); w.put(c, 4)
+            elif c == 0:
+                if n >= 3:
+                    k = min(n, 9); w.put(0, 4); w.put(0, 1); w.put(k - 2, 3)
+                elif n == 2:
+                    k = 2; w.put(0, 4); w.put(0b1101, 4)
+                else:
+                    k = 1; w.put(0, 4); w.put(0b1100, 4)
+            elif n >= 4:
+                k = min(n, 7); w.put(0, 4); w.put(0b10, 2); w.put(k - 4, 2); w.put(c, 4)
+            else:
+                k = 1; w.put(c, 4)
+            n -= k
+    w.put(0, 8)   # end of string: 0000 0 000
+    return b"\x11" + w.bytes() + b"\xF0"
+
+
+def dvb_segment(stype, body, page=1):
+    return bytes([0x0F, stype]) + page.to_bytes(2, "big") + len(body).to_bytes(2, "big") + body
+
+
+class DvbSubs:
+    """Cue text -> DVB subtitle display sets (PES payloads)."""
+
+    def __init__(self, fmt_file):
+        from PIL import ImageFont   # noqa: F401  (fails early without python3-pil)
+        self.fmt_file, self.fonts = fmt_file, {}
+        self.width, self.height = self.size()
+        self.page_ver = self.obj_ver = 0
+        self.shown, self.last_set, self.last_sent = None, None, 0.0
+
+    def size(self):
+        try:
+            with open(self.fmt_file) as f:
+                w, h = (int(x) for x in f.read().split()[:2])
+            if 320 <= w <= 4096 and 240 <= h <= 2160:
+                return w, h
+        except (OSError, ValueError, TypeError):
+            pass
+        return 720, 576
+
+    def font(self, px):
+        if px not in self.fonts:
+            from PIL import ImageFont
+            for path in DVB_FONTS:
+                try:
+                    self.fonts[px] = ImageFont.truetype(path, px)
+                    break
+                except OSError:
+                    continue
+            else:
+                self.fonts[px] = ImageFont.load_default(px)
+        return self.fonts[px]
+
+    def render(self, text):
+        """Text -> (x, y, w, h, 4-bit index bytes) for the bottom of the picture."""
+        from PIL import Image, ImageDraw
+        W, H = self.width, self.height
+        px = max(18, round(H * 0.052))
+        font, stroke = self.font(px), max(2, px // 12)
+        lines = []
+        for para in clean_cue(text).replace("\r", "").split("\n"):
+            line = ""
+            for word in para.split():
+                trial = f"{line} {word}" if line else word
+                if line and font.getlength(trial) > W * 0.8:
+                    lines.append(line); line = word
+                else:
+                    line = trial
+            if line:
+                lines.append(line)
+        lines = lines[-4:]
+        if not lines:
+            return None
+        lh, pad = round(px * 1.25), stroke + 2
+        w = min(W, int(max(font.getlength(l) for l in lines)) + 2 * pad)
+        h = len(lines) * lh + 2 * pad
+        w, h = w + (w & 1), h + (h & 1)
+        img = Image.new("LA", (w, h), (0, 0))
+        d = ImageDraw.Draw(img)
+        for i, l in enumerate(lines):
+            d.text((w / 2, pad + i * lh), l, font=font, fill=(255, 255), anchor="ma",
+                   stroke_width=stroke, stroke_fill=(0, 255))
+        lum, alpha = img.split()
+        idx = lum.point([1 + round(v * 14 / 255) for v in range(256)])
+        mask = alpha.point([255 if a >= 128 else 0 for a in range(256)])
+        out = Image.composite(idx, Image.new("L", (w, h), 0), mask)
+        x, y = (W - w) // 2, max(0, H - h - round(H * 0.06))
+        return x, y, w, h, out.tobytes()
+
+    def display_set(self, text, state):
+        """PES payload: state 2 = mode change (new subtitle), 1 = acquisition point (repeat)."""
+        hd = (self.width, self.height) != (720, 576)
+        self.page_ver = (self.page_ver + 1) & 0xF
+        dds = dvb_segment(0x14, bytes([0x07]) + (self.width - 1).to_bytes(2, "big")
+                          + (self.height - 1).to_bytes(2, "big")) if hd else b""
+        r = self.render(text) if text else None
+        if r is None:   # empty page: clears the screen
+            pcs = dvb_segment(0x10, bytes([5, (self.page_ver << 4) | (2 << 2) | 3]))
+            return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"") + b"\xFF"
+        x, y, w, h, pix = r
+        if state == 2:
+            self.obj_ver = (self.obj_ver + 1) & 0xF
+        v = self.obj_ver
+        pcs = dvb_segment(0x10, bytes([60, (self.page_ver << 4) | (state << 2) | 3, 0, 0xFF])
+                          + x.to_bytes(2, "big") + y.to_bytes(2, "big"))
+        rcs = dvb_segment(0x11, bytes([0, (v << 4) | 0x0F]) + w.to_bytes(2, "big") + h.to_bytes(2, "big")
+                          + bytes([0x4B, 0, 0, 0x03]) + bytes([0, 0, 0x00, 0x00, 0xF0, 0x00]))
+        clut = bytearray([0, (v << 4) | 0x0F])
+        for i in range(16):   # 0 transparent, 1-15 black..white (outline + antialiasing)
+            yv = 0 if i == 0 else 16 + round(219 * (i - 1) / 14)
+            clut += bytes([i, 0x5F, yv, 128, 128, 0xFF if i == 0 else 0])
+        top = b"".join(rle4(pix[r * w:(r + 1) * w]) for r in range(0, h, 2))
+        bottom = b"".join(rle4(pix[r * w:(r + 1) * w]) for r in range(1, h, 2))
+        body = bytes([0, 0, (v << 4) | 0x01]) + len(top).to_bytes(2, "big") + len(bottom).to_bytes(2, "big") + top + bottom
+        if len(top) + len(bottom) & 1:
+            body += b"\x00"
+        if len(body) > 65000:
+            return None
+        ods = dvb_segment(0x13, body)
+        return b"\x20\x00" + dds + pcs + rcs + dvb_segment(0x12, bytes(clut)) + ods + dvb_segment(0x80, b"") + b"\xFF"
+
+    def due(self, subs, now_mono):
+        """PES payload to send now, or None."""
+        cur = subs.current()
+        if cur != self.shown:
+            self.shown, self.last_sent = cur, now_mono
+            self.last_set = cur
+            return self.display_set(subs.cues[cur][2] if cur is not None else "", 2)
+        if cur is not None and now_mono - self.last_sent >= DVB_REFRESH:
+            self.last_sent = now_mono
+            return self.display_set(subs.cues[cur][2], 1)
+        return None
 
 
 def header_with_clock(pkt, tz):
@@ -311,6 +514,8 @@ def main():
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds (testing)")
     ap.add_argument("--subtitles", default="", help="live subtitle schedule (JSON from lulzycast-web)")
     ap.add_argument("--subtitle-page", type=int, default=888)
+    ap.add_argument("--dvbsub-pid", type=int, default=0, help="also send the subtitles as a DVB subtitle track on this PID")
+    ap.add_argument("--dvbsub-format", default="", help='file with "WIDTH HEIGHT ..." of the video (default 720x576)')
     a = ap.parse_args()
     if not a.t42 and not a.subtitles:
         ap.error("give a .t42 file, --subtitles, or both")
@@ -326,6 +531,14 @@ def main():
             ap.error("--subtitle-page must be 100-899")
         smag, spage = a.subtitle_page // 100 % 8, int(str(a.subtitle_page)[1:], 16)
         subs, w.sub_page = Subtitles(a.subtitles, smag, spage), (smag, spage)
+    dvb = None
+    if subs and a.dvbsub_pid:
+        try:
+            dvb = DvbSubs(a.dvbsub_format)
+            w.dvb_pid, w.dvb_hd = a.dvbsub_pid, (dvb.width, dvb.height) != (720, 576)
+            print(f"teletext: DVB subtitles on PID {a.dvbsub_pid} at {dvb.width}x{dvb.height}", file=sys.stderr, flush=True)
+        except ImportError:
+            print("teletext: no DVB subtitle track: python3-pil (Pillow) is not installed", file=sys.stderr, flush=True)
     start = time.monotonic()
     next_pes = next_psi = next_check = start
     queue = []
@@ -365,8 +578,11 @@ def main():
             if now - next_pes > 1.0:                 # stalled >1 s (FIFO blocked): resync instead of bursting
                 next_pes = now + PES_INTERVAL
             lines, sub_pes = [], False
+            clock = int(round((pes_time - start) * 90000)) + 90000  # start at 1 s; +3600 per PES
             if subs:
                 subs.load(now)
+                if dvb and (payload := dvb.due(subs, now)):
+                    buf += w.dvb_pes(clock + 18000, payload)
                 # only between pages: rows after our header would belong to the subtitle page
                 at_boundary = not queue or (UNHAM[queue[0][0]] >> 3 == 0 and UNHAM[queue[0][1]] == 0)
                 if at_boundary and (pkts := subs.due()):
@@ -387,7 +603,6 @@ def main():
                 lines.append(queue.pop(0))
                 if queue and UNHAM[queue[0][0]] >> 3 == 0 and UNHAM[queue[0][1]] == 0:
                     break  # start each page header in a new PES
-            clock = int(round((pes_time - start) * 90000)) + 90000  # start at 1 s; +3600 per PES
             buf += w.pcr(clock) + w.pes(clock + 18000, lines)  # PTS 200 ms ahead of PCR
         if buf:
             try:
