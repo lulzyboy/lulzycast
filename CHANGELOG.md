@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.4
 
 - **Subtitles from OBS** (`"subtitles"`, "Subtitles from OBS" in the panel): an OBS script
   (`obs/lulzycast_subtitles.lua`) sends the .srt of the file a Media Source plays, and the
