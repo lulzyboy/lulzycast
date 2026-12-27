@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.8
 
 - Fix: on SD 16:9 channels the fault screen was letterboxed and stretched sideways
   (it was fitted as if SD pixels were square). It now fills the screen at the right
