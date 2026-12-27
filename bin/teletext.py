@@ -334,7 +334,9 @@ class Subtitles:
 DVB_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 DVB_REFRESH = 5.0     # resend the shown subtitle (acquisition point) for viewers tuning in
-DVB_KEEPALIVE = 1.0   # an empty page this often while nothing is shown (and at once at start)
+DVB_KEEPALIVE = 0.2   # the page composition again (unchanged) this often between display sets:
+                      # ffmpeg holds the channel's whole output back while a stream is
+                      # silent, so the track must never be quiet for long
 
 
 class BitWriter:
@@ -389,6 +391,8 @@ class DvbSubs:
         self.width, self.height = self.size()
         self.page_ver = self.obj_ver = 0
         self.shown, self.last_set, self.last_sent = None, None, -1e9
+        self.pcs_body = None   # the current page composition (to repeat as a keep-alive)
+        self.last_ka = -1e9
 
     def size(self):
         try:
@@ -457,14 +461,16 @@ class DvbSubs:
                           + (self.height - 1).to_bytes(2, "big")) if hd else b""
         r = self.render(text) if text else None
         if r is None:   # empty page: clears the screen
+            self.pcs_body = (bytes([5]), b"")
             pcs = dvb_segment(0x10, bytes([5, (self.page_ver << 4) | (2 << 2) | 3]))
             return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"") + b"\xFF"
         x, y, w, h, pix = r
         if state == 2:
             self.obj_ver = (self.obj_ver + 1) & 0xF
         v = self.obj_ver
-        pcs = dvb_segment(0x10, bytes([60, (self.page_ver << 4) | (state << 2) | 3, 0, 0xFF])
-                          + x.to_bytes(2, "big") + y.to_bytes(2, "big"))
+        regions = bytes([0, 0xFF]) + x.to_bytes(2, "big") + y.to_bytes(2, "big")
+        self.pcs_body = (bytes([60]), regions)
+        pcs = dvb_segment(0x10, bytes([60, (self.page_ver << 4) | (state << 2) | 3]) + regions)
         rcs = dvb_segment(0x11, bytes([0, (v << 4) | 0x0F]) + w.to_bytes(2, "big") + h.to_bytes(2, "big")
                           + bytes([0x4B, 0, 0, 0x03]) + bytes([0, 0, 0x00, 0x00, 0xF0, 0x00]))
         clut = bytearray([0, (v << 4) | 0x0F])
@@ -481,6 +487,16 @@ class DvbSubs:
         ods = dvb_segment(0x13, body)
         return b"\x20\x00" + dds + pcs + rcs + dvb_segment(0x12, bytes(clut)) + ods + dvb_segment(0x80, b"") + b"\xFF"
 
+    def keepalive(self):
+        """The current page composition again, same version, normal case: decoders keep
+        what they show (an unchanged version is ignored); ffmpeg sees the track alive."""
+        timeout, regions = self.pcs_body
+        hd = (self.width, self.height) != (720, 576)
+        dds = dvb_segment(0x14, bytes([0x07]) + (self.width - 1).to_bytes(2, "big")
+                          + (self.height - 1).to_bytes(2, "big")) if hd else b""
+        pcs = dvb_segment(0x10, timeout + bytes([(self.page_ver << 4) | (0 << 2) | 3]) + regions)
+        return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"") + b"\xFF"
+
     def due(self, subs, now_mono):
         """PES payload to send now, or None."""
         cur = subs.current()
@@ -491,11 +507,12 @@ class DvbSubs:
         if cur is not None and now_mono - self.last_sent >= DVB_REFRESH:
             self.last_sent = now_mono
             return self.display_set(subs.cues[cur][2], 1)
-        if cur is None and now_mono - self.last_sent >= DVB_KEEPALIVE:
-            # an empty page now and then: ffmpeg holds the whole output back until
-            # every stream has sent something, so the track must never be silent
+        if self.pcs_body is None:   # at start: an empty page, so the track exists at once
             self.last_sent = now_mono
             return self.display_set("", 2)
+        if now_mono - self.last_ka >= DVB_KEEPALIVE:
+            self.last_ka = now_mono
+            return self.keepalive()
         return None
 
 
