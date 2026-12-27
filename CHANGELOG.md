@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.10
 
 - Fix: the monitor could report continuity errors a channel didn't have when the CPU was
   busy (its capture lost packets in a too-small socket buffer). It now reads with a 4 MB
