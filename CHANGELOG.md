@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3
 
 - **BISS per channel** (`"biss_key"`, "BISS key" in the panel): scrambles the channel with
   BISS-1 (DVB-CSA2, fixed key), with tick boxes for the SRT/multicast feed and HTTP. 12-digit
