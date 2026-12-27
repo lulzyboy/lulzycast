@@ -371,7 +371,8 @@ async function loadFormats() {
 function pageChannels() {
   setTimeout(loadFormats, 0);
   const chans = draft.channels || (draft.channels = {});
-  const out = [h("div", { class: "row spread" }, h("h2", {}, "Channels"), h("span", { class: "muted small" }, Object.keys(chans).length + " channel(s)"))];
+  const out = [h("div", { class: "row spread" }, h("h2", {}, "Channels"), h("span", { class: "muted small" }, Object.keys(chans).length + " channel(s)")),
+    h("p", { class: "muted small" }, "The order here is the playlist order: move channels with ▲ ▼ (restarts nothing).")];
   out.push(addChannelCard());
   for (const [k, c] of Object.entries(chans)) out.push(channelCard(k, c));
   return out;
@@ -383,7 +384,7 @@ function addChannelCard() {
   const inp = (k, ph) => h("input", { type: k === "muxrate" ? "number" : "text", step: "0.1", placeholder: ph, spellcheck: "false", oninput: (e) => { v[k] = e.target.value.trim(); } });
   return h("details", { class: "card" }, h("summary", { class: "b primary", style: "display:inline-block;margin:0" }, "+ Add a channel"),
     h("div", { class: "grid", style: "margin-top:12px" },
-      h("label", { class: "f" }, "Id (short, lowercase)", inp("key", "e.g. jazz"), h("span", { class: "hint" }, "Used in URLs and service names; can't be changed later.")),
+      h("label", { class: "f" }, "Id (short, lowercase)", inp("key", "e.g. jazz"), h("span", { class: "hint" }, "Used in URLs and service names. New channels go to the end of the list: move them with ▲ ▼.")),
       h("label", { class: "f" }, "Channel name", inp("name", "e.g. Example Jazz")),
       h("label", { class: "f wide" }, "Source URL", inp("source", "srt://127.0.0.1:8890?streamid=read:jazz_master&mode=caller"),
         h("span", { class: "hint" }, "Empty = srt://127.0.0.1:8890?streamid=read:<id>_master&mode=caller (local MediaMTX).")),
@@ -407,10 +408,48 @@ function addChannelCard() {
     } }, "Add to draft")));
 }
 
+// channels in a new order / under a new id: rebuilt so the object's key order (= the
+// order in channels.json and the playlist) is what it should be
+const RENAMED = {};   // new id -> id it had in channels.json (for the badge)
+function moveChannel(k, by) {
+  const keys = Object.keys(draft.channels), i = keys.indexOf(k), j = i + by;
+  if (j < 0 || j >= keys.length) return;
+  keys.splice(j, 0, keys.splice(i, 1)[0]);
+  draft.channels = Object.fromEntries(keys.map((x) => [x, draft.channels[x]]));
+  renderMain(); updateSavebar();
+}
+function renameChannel(k) {
+  const input = h("input", { type: "text", value: k, spellcheck: "false", autocomplete: "off" });
+  const msg = h("div");
+  modal("Change the id of " + k, h("div", {},
+    h("p", {}, "The id is in the channel's address (/ts/" + k + ".ts) and its service and file names. " +
+      "Everything else stays: PIDs, service ID, multicast groups, ports, settings and its place in the list."),
+    h("p", {}, "Review & apply then stops " + k + " and starts it under the new id (a few seconds off air). " +
+      "Links and playlists with the old address stop working: viewers need the new playlist."),
+    h("label", { class: "f" }, "New id (a-z, 0-9 and _)", input), msg), [{ label: "Cancel" },
+    { label: "Change id", onclick: (close) => {
+      const n = input.value.trim();
+      const bad = !/^[a-z0-9_]{1,32}$/.test(n) ? "use only a-z, 0-9 and _ (up to 32)"
+        : /^[0-9]+$/.test(n) ? "use at least one letter"
+        : n === k ? "that is already its id"
+        : (draft.channels[n] || (draft.multiplexes || {})[n]) ? n + " is already used by a channel or multiplex" : "";
+      if (bad) { msg.replaceChildren(h("div", { class: "msg bad" }, bad)); return false; }
+      draft.channels = Object.fromEntries(Object.entries(draft.channels).map(([x, c]) => [x === k ? n : x, c]));
+      for (const m of Object.values(draft.multiplexes || {}))
+        if (Array.isArray(m.channels)) m.channels = m.channels.map((x) => (x === k ? n : x));
+      RENAMED[n] = RENAMED[k] || k; delete RENAMED[k];
+      if (RENAMED[n] === n) delete RENAMED[n];
+      close(); renderMain(); updateSavebar();
+    } }]);
+  setTimeout(() => { input.focus(); input.select(); }, 0);
+}
+
 function channelCard(k, c) {
-  const changed = JSON.stringify((orig.channels || {})[k]) !== JSON.stringify(c);
+  const was = RENAMED[k] && (orig.channels || {})[RENAMED[k]] ? RENAMED[k] : null;
+  const changed = JSON.stringify((orig.channels || {})[was || k]) !== JSON.stringify(c);
   const srcOut = h("div"), bakOut = h("div");
-  const isNew = !(orig.channels || {})[k];
+  const isNew = !was && !(orig.channels || {})[k];
+  const keys = Object.keys(draft.channels), pos = keys.indexOf(k);
   const addrs = ["udp_mcast", "http_mcast", "control_port", "srt_port"]
     .filter((x) => c[x] !== undefined).map((x) => x + " " + c[x]).join(" · ");
   const vp = Number(c.video_pid), tracks = c.audio_tracks || draft.audio_tracks || [];
@@ -419,8 +458,12 @@ function channelCard(k, c) {
   return h("div", { class: "card" + (changed ? " changed" : "") },
     h("div", { class: "row spread" },
       h("h3", {}, c.service_name || k, " ", h("span", { class: "muted mono small" }, k), " ",
-        h("span", { class: "badge", style: "margin-left:6px", "data-fmt": k }, FORMATS[k] || "probing…"), isNew ? h("span", { class: "badge ok", style: "margin-left:8px" }, "new") : changed ? h("span", { class: "badge warn", style: "margin-left:8px" }, "edited") : null),
+        h("span", { class: "badge", style: "margin-left:6px", "data-fmt": k }, FORMATS[k] || "probing…"), isNew ? h("span", { class: "badge ok", style: "margin-left:8px" }, "new") : changed ? h("span", { class: "badge warn", style: "margin-left:8px" }, "edited") : null,
+        was ? h("span", { class: "badge warn", style: "margin-left:8px" }, "id was " + was) : null),
       h("div", { class: "row" }, field(c, "enabled", "On air", { type: "bool", def: true }),
+        h("button", { class: "b sm", title: "Move up (playlist order)", disabled: pos === 0, onclick: () => moveChannel(k, -1) }, "▲"),
+        h("button", { class: "b sm", title: "Move down (playlist order)", disabled: pos === keys.length - 1, onclick: () => moveChannel(k, 1) }, "▼"),
+        h("button", { class: "b sm", onclick: () => renameChannel(k) }, "Change id…"),
         h("button", { class: "b sm danger", onclick: () => {
           const inMux = Object.entries(draft.multiplexes || {}).filter(([, m]) => (m.channels || []).includes(k));
           const empty = inMux.filter(([, m]) => m.channels.length === 1).map(([n]) => n);

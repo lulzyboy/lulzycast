@@ -1428,6 +1428,64 @@ def cmd_remove(args):
         print("Run `lulzycastctl apply` to stop its services and update nginx.")
 
 
+def cmd_rename(args):
+    """Change a channel's id (its /ts/<id>.ts, service and file names). Everything else
+    stays: PIDs, service ID, groups, ports, settings and its place in the list."""
+    raw = load_raw(args.config)
+    chans = raw.get("channels", {})
+    old, new = args.key, args.new_key
+    if old not in chans:
+        raise ConfigError(f"unknown channel '{old}'")
+    if not re.match(r"^[a-z0-9_]+$", new):
+        raise ConfigError(f"new id '{new}': use only a-z, 0-9 and _ (it becomes /ts/{new}.ts)")
+    if new == old:
+        raise ConfigError(f"'{old}' already has that id")
+    if new in chans or new in raw.get("multiplexes", {}):
+        raise ConfigError(f"'{new}' is already used by a channel or multiplex")
+    raw["channels"] = {(new if k == old else k): c for k, c in chans.items()}
+    for name, m in raw.get("multiplexes", {}).items():
+        if old in m.get("channels", []):
+            m["channels"] = [new if k == old else k for k in m["channels"]]
+            print(f"multiplex '{name}' now lists '{new}'")
+    validate(merged(raw))
+    save_raw(args.config, raw)
+    print(f"renamed '{old}' to '{new}' in {args.config} (backup: {args.config}.bak).")
+    print(f"Its URL is now /ts/{new}.ts. `apply` stops '{old}' and starts '{new}' in its place.")
+    if args.apply:
+        args.restart = False
+        cmd_apply(args)
+
+
+def cmd_move(args):
+    """Move a channel in the list (playlist, panel and guide order). Restarts nothing."""
+    raw = load_raw(args.config)
+    keys = list(raw.get("channels", {}))
+    if args.key not in keys:
+        raise ConfigError(f"unknown channel '{args.key}'")
+    i = keys.index(args.key)
+    if args.where == "up":
+        j = max(i - 1, 0)
+    elif args.where == "down":
+        j = min(i + 1, len(keys) - 1)
+    elif args.where == "top":
+        j = 0
+    elif args.where == "bottom":
+        j = len(keys) - 1
+    elif args.where in raw["channels"]:          # to the place of another channel
+        j = keys.index(args.where)
+    elif args.where.isdigit() and 1 <= int(args.where) <= len(keys):
+        j = int(args.where) - 1
+    else:
+        raise ConfigError(f"where: up, down, top, bottom, a position 1-{len(keys)} or a channel id (got '{args.where}')")
+    keys.insert(j, keys.pop(i))
+    raw["channels"] = {k: raw["channels"][k] for k in keys}
+    save_raw(args.config, raw)
+    print("order: " + ", ".join(keys))
+    if args.apply:
+        args.restart = False
+        cmd_apply(args)
+
+
 def cmd_add_mux(args):
     raw = load_raw(args.config)
     cfg = merged(raw)
@@ -1543,6 +1601,18 @@ def main():
     s.add_argument("key")
     s.add_argument("--apply", action="store_true", help="run `apply` right away")
     s.set_defaults(fn=cmd_remove)
+
+    s = sub.add_parser("rename", help="change a channel's id, keeping its PIDs, settings and place")
+    s.add_argument("key")
+    s.add_argument("new_key", help="new id: becomes /ts/<id>.ts and the systemd instance name")
+    s.add_argument("--apply", action="store_true", help="run `apply` right away")
+    s.set_defaults(fn=cmd_rename)
+
+    s = sub.add_parser("move", help="move a channel in the list (playlist and panel order)")
+    s.add_argument("key")
+    s.add_argument("where", help="up, down, top, bottom, a position (1 = first) or another channel's id (take its place)")
+    s.add_argument("--apply", action="store_true", help="run `apply` right away (restarts nothing)")
+    s.set_defaults(fn=cmd_move)
 
     s = sub.add_parser("clients", help="list operators connected to the shared SRT port")
     s.set_defaults(fn=cmd_clients)

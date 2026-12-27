@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Channel order**: ▲ ▼ on each channel card in the panel, or `lulzycastctl move <id>
+  up|down|top|bottom|<position>|<other id>`. Sets the playlist order; restarts nothing.
+- **Change a channel's id** ("Change id…" in the panel, or `lulzycastctl rename <id> <new id>`):
+  keeps its PIDs, service ID, groups, ports, settings and place in the list; only its
+  address and service name change.
 - OBS subtitle script: says where it sends each file ("sending 55 line(s) from X.srt to
   https://server/panel/ (channel ...)") and the server's answer for every file, and
   repeats a problem (no .srt, settings missing, no answer) for each new file instead

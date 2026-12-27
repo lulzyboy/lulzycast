@@ -213,6 +213,17 @@ for EPG.
 Remove a stream: `sudo lulzycastctl remove jazz --apply`, or set
 `"enabled": false` to keep its settings.
 
+Order: channels are listed (in the panel and the playlist) in the order they are in
+channels.json, and a new one goes to the end. Move one with ▲ ▼ on its card in the
+panel, or `sudo lulzycastctl move jazz up` (also `down`, `top`, `bottom`, a position
+like `3`, or another channel's id to take its place). Moving restarts nothing.
+
+Change a channel's id (its `/ts/<id>.ts` address): "Change id…" on its card, or
+`sudo lulzycastctl rename jazz smooth_jazz --apply`. Its PIDs, service ID, groups,
+ports, settings and place in the list stay the same; applying stops the old id and
+starts the new one (a few seconds off air). Viewers need the new playlist, as the old
+address stops working.
+
 ## Where things are
 
 | Path | What |
