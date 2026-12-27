@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.6
 
 - **DVB subtitle track** for subtitles from OBS (`"subtitle_dvb"`, on by default): the
   same lines as a DVB subtitle track (EN 300 743), drawn at the channel's resolution in
