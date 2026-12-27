@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.7
+
+- Fix: with the DVB subtitle track on, the channel could keep dropping to the fault
+  screen while a subtitle line was showing. The track now never goes quiet, so the
+  output stays steady.
+
 ## 1.2.6
 
 - **DVB subtitle track** for subtitles from OBS (`"subtitle_dvb"`, on by default): the
