@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.5
+
+- Subtitles from OBS: the OBS script now says in its log why it isn't sending (settings
+  missing, no such source, no .srt found and where it looked, curl or ffmpeg not starting,
+  no answer from the panel).
+- Fix: music notes (♪) in subtitles showed as "£"; they're "#" now.
+- Fix: the settings page logged an error for malformed requests (e.g. from scanners).
+
 ## 1.2.4
 
 - **Subtitles from OBS** (`"subtitles"`, "Subtitles from OBS" in the panel): an OBS script
