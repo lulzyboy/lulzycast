@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix: on SD 16:9 channels the fault screen was letterboxed and stretched sideways
+  (it was fitted as if SD pixels were square). It now fills the screen at the right
+  shape; existing fault screens are made again automatically.
+
 ## 1.2.7
 
 - Fix: with the DVB subtitle track on, the channel could keep dropping to the fault

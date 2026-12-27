@@ -208,12 +208,13 @@ filler_master() {
   local fmt key src="${FAULT_SCREEN:-}"
   fmt="$(cat "$FMT_FILE" 2>/dev/null)" || return 1
   [[ -n "$fmt" ]] || return 1
-  key="$(printf '%s|%s|%s|%s' "$src" "$(stat -c %Y "$src" 2>/dev/null || true)" "$fmt" "${ASPECT_RATIO:-}" | md5sum | cut -c1-12)"
+  # "v2": bump when make_filler draws differently, so old screens are made again
+  key="$(printf 'v2|%s|%s|%s|%s' "$src" "$(stat -c %Y "$src" 2>/dev/null || true)" "$fmt" "${ASPECT_RATIO:-}" | md5sum | cut -c1-12)"
   echo "$FILLER_DIR/${CH}_${key}.ts"
 }
 
 make_filler() {
-  local out W H FPS PROF tmp vb in=() amap=() vf
+  local out W H FPS PROF tmp vb in=() amap=() vf DW
   out="$(filler_master)" || { echo "make-filler: source format not known yet" >&2; return 1; }
   [[ -s "$out" ]] && return 0
   mkdir -p "$FILLER_DIR"
@@ -235,7 +236,10 @@ make_filler() {
     in=(-f lavfi -i "color=c=black:s=${W}x${H}:r=${FPS}:d=5" -f lavfi -i "anullsrc=r=48000:cl=stereo")
     amap=(-map 1:a:0 -shortest)
   fi
-  vf="scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=${SAR},fps=${FPS},format=yuv420p"
+  # fit the picture by its displayed shape, not its pixel count: SD 16:9 is 720x576
+  # with wide pixels (shown as 1024x576), so fit into DWxH, then squeeze to WxH
+  DW="$(awk -v w="$W" -v s="$SAR" 'BEGIN{split(s,r,"/"); x=int(w*r[1]/(r[2]?r[2]:1)+0.5); print x+x%2}')"
+  vf="scale=trunc(iw*sar/2)*2:ih,setsar=1,scale=${DW}:${H}:force_original_aspect_ratio=decrease,pad=${DW}:${H}:(ow-iw)/2:(oh-ih)/2,scale=${W}:${H},setsar=${SAR},fps=${FPS},format=yuv420p"
   # same codec as the channel: MPEG-2 sources (SD set-top boxes) get an MPEG-2
   # fault screen, interlaced when SD; everything else H.264
   local venc
