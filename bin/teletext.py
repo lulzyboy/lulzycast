@@ -334,6 +334,7 @@ class Subtitles:
 DVB_FONTS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 DVB_REFRESH = 5.0     # resend the shown subtitle (acquisition point) for viewers tuning in
+DVB_KEEPALIVE = 1.0   # an empty page this often while nothing is shown (and at once at start)
 
 
 class BitWriter:
@@ -387,7 +388,7 @@ class DvbSubs:
         self.fmt_file, self.fonts = fmt_file, {}
         self.width, self.height = self.size()
         self.page_ver = self.obj_ver = 0
-        self.shown, self.last_set, self.last_sent = None, None, 0.0
+        self.shown, self.last_set, self.last_sent = None, None, -1e9
 
     def size(self):
         try:
@@ -490,6 +491,11 @@ class DvbSubs:
         if cur is not None and now_mono - self.last_sent >= DVB_REFRESH:
             self.last_sent = now_mono
             return self.display_set(subs.cues[cur][2], 1)
+        if cur is None and now_mono - self.last_sent >= DVB_KEEPALIVE:
+            # an empty page now and then: ffmpeg holds the whole output back until
+            # every stream has sent something, so the track must never be silent
+            self.last_sent = now_mono
+            return self.display_set("", 2)
         return None
 
 
