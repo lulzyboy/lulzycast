@@ -101,6 +101,9 @@ function field(obj, path, label, o = {}) {
     // two-letter country codes, typed "GB, IE" -> ["GB", "IE"]; empty removes the key
     input = h("input", { type: "text", value: (cur || []).join(", "), placeholder: o.placeholder || "", spellcheck: "false",
       oninput: (e) => { const v = e.target.value.toUpperCase().split(/[^A-Z]+/).filter(Boolean); setp(obj, path, v.length ? v : undefined); done(); } });
+  } else if (o.type === "decimal") {
+    input = h("input", { type: "number", step: o.step || "0.1", min: o.min ?? "", max: o.max ?? "", value: cur ?? "", placeholder: o.placeholder || "",
+      oninput: (e) => { const v = parseFloat(e.target.value); setp(obj, path, isNaN(v) ? undefined : v); done(); } });
   } else if (o.type === "number") {
     input = h("input", { type: "number", value: cur ?? "", placeholder: o.placeholder || "",
       oninput: (e) => { const v = parseInt(e.target.value, 10); setp(obj, path, isNaN(v) ? undefined : v); done(); } });
@@ -475,6 +478,22 @@ function channelCard(k, c) {
       field(c, "teletext_file", "Own teletext pages file (.t42)", { optional: true, placeholder: "empty = the global file" }),
       field(c, "teletext_guide_page", "Teletext guide page", { type: "number",
         hint: "This channel's today page (and 7-day schedule) on every channel that carries teletext." }),
+      field(c, "subtitles", "Subtitles from OBS (teletext page, also a subtitle track)", { type: "bool", wide: true,
+        hint: "Run the Lulzycast OBS subtitle script on the PC playing the files. Works with teletext off too. Changing it restarts the channel once." }),
+      h("div", { class: "row" },
+        field(c, "subtitle_page", "Subtitle page", { type: "number", placeholder: "888", hint: "Changing it restarts the channel once." }),
+        field(c, "subtitle_delay", "Subtitle delay (seconds)", { type: "decimal", min: "0", max: "60", placeholder: "1.0",
+          hint: "How long the picture takes to get here from OBS. Subtitles early: raise it. No restart." })),
+      (() => {
+        const f = field(c, "subtitle_key", "Subtitle key (for the OBS script)", { optional: true, placeholder: "press New key",
+          hint: "Paste it into the OBS script's settings. A new key needs a new paste there. No restart." });
+        const btn = h("button", { class: "b sm", type: "button", onclick: () => {
+          const a = new Uint8Array(18); crypto.getRandomValues(a);
+          const k = btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_");
+          setp(c, "subtitle_key", k); f.querySelector("input").value = k; updateSavebar(); } }, "New key");
+        f.insertBefore(btn, f.querySelector(".hint"));
+        return f;
+      })(),
       field(c, "nowplaying_url", "Now-playing URL", { optional: true, placeholder: "https://…/nowplaying.txt" }),
       field(c, "nowplaying_file", "Now-playing file", { optional: true })),
     h("details", {}, h("summary", {}, "IDs and PIDs"),

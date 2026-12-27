@@ -218,6 +218,9 @@ def validate(cfg):
         tt = teletext_settings(cfg, c)
         if tt["enabled"]:
             pids.append(tt["pid"])
+        validate_subtitles(c, ch, {int(x["teletext_guide_page"]) for x in cfg["channels"].values()
+                                   if str(x.get("teletext_guide_page", "")).isdigit()})
+        if tt["pages"]:
             if not os.path.isfile(tt["file"]):
                 raise ConfigError(f"{ch}: teletext file not found: {tt['file']}")
         if str(c.get("biss_key", "")).strip():
@@ -284,14 +287,43 @@ def teletext_settings(cfg, c):
     t = cfg["teletext"]
     enabled = c.get("teletext", t.get("enabled", False))
     f = c.get("teletext_file", t.get("file", ""))
+    subs = bool(c.get("subtitles"))
     return {
-        "enabled": bool(enabled and f),
+        "enabled": bool(enabled and f) or subs,   # the teletext PID is there
+        "pages": bool(enabled and f),             # ... with the .t42 + guide pages
+        "subtitles": subs,                        # ... with the live subtitle page
+        "subtitle_page": int(c.get("subtitle_page", SUBTITLE_PAGE)),
         "file": f,
         "pid": int(c.get("teletext_pid", int(c["video_pid"]) + 2)),
         "language": c.get("teletext_language", t.get("language", "eng")),
         "tz": t.get("clock_timezone", ""),
         "clock": bool(t.get("clock", True)),
     }
+
+
+SUBTITLE_PAGE = 888
+
+
+def validate_subtitles(c, ch, guide_pages):
+    for k in ("subtitles",):
+        if k in c and not isinstance(c[k], bool):
+            raise ConfigError(f"{ch}: {k} must be true or false")
+    if "subtitle_page" in c:
+        if not re.match(r"^[1-8][0-9][0-9]$", str(c["subtitle_page"])):
+            raise ConfigError(f"{ch}: subtitle_page must be a page number 100-899 (got {c['subtitle_page']})")
+    if "subtitle_delay" in c:
+        d = c["subtitle_delay"]
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or not 0 <= d <= 60:
+            raise ConfigError(f"{ch}: subtitle_delay is seconds, 0-60 (got {d})")
+    if not c.get("subtitles"):
+        return
+    page = int(c.get("subtitle_page", SUBTITLE_PAGE))
+    if page in guide_pages:
+        raise ConfigError(f"{ch}: subtitle page {page} is also a teletext guide page")
+    key = str(c.get("subtitle_key", ""))
+    if not re.match(r"^[A-Za-z0-9_-]{16,128}$", key):
+        raise ConfigError(f"{ch}: subtitles need a subtitle_key: 16+ letters, digits, - or _ "
+                          "(what the OBS script sends; the panel can make one)")
 
 
 AUDIO_TRACK_TYPES = ("mp2", "ac3", "aac")
@@ -600,6 +632,9 @@ def channel_env(cfg, ch):
         "SRT_PASSPHRASE": c.get("srt_passphrase", srt.get("passphrase", "")),
         "RELAY_PORT": http["relay_port"],
         "TT_ENABLED": 1 if tt["enabled"] else 0,
+        "TT_PAGES": 1 if tt["pages"] else 0,
+        "SUBTITLES": 1 if tt["subtitles"] else 0,
+        "SUBTITLE_PAGE": tt["subtitle_page"],
         "TT_FILE": tt["file"],
         "TT_PID": tt["pid"],
         "HBBTV": 1 if c.get("hbbtv") else 0,
@@ -822,12 +857,17 @@ def digest(obj):
 EPG_ONLY_KEYS = ("xmltv_id", "epg_url", "nowplaying_url", "nowplaying_file", "teletext_guide_page")
 
 
+# Channel keys lulzycast-web reads for every subtitle upload (teletext.py gets the delay
+# in the schedule file): no restart.
+SUBTITLE_LIVE_KEYS = ("subtitle_delay", "subtitle_key")
+
+
 # Channel keys a playout picks up while it runs (SDT file from epg_generator.py).
 LIVE_KEYS = ("service_name", "service_provider")
 
 
 def chan_digest(c):
-    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS + GEO_KEYS})
+    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS + GEO_KEYS + SUBTITLE_LIVE_KEYS})
 
 
 def live_values(c):
@@ -1162,9 +1202,11 @@ def cmd_status(args):
                if cfg["srt"]["enabled"] and cfg["srt"].get("per_channel_ports", True) else "off")
         url = http_url(cfg, ch, c["http_mcast"]) if cfg["http"]["enabled"] else "-"
         tt = teletext_settings(cfg, c)
-        ttx = f"P{load_ttx_page(tt['file'])}" if tt["enabled"] else "-"
-        if tt["enabled"] and c.get("teletext_guide_page"):
+        ttx = f"P{load_ttx_page(tt['file'])}" if tt["pages"] else "-"
+        if tt["pages"] and c.get("teletext_guide_page"):
             ttx += f"+{c['teletext_guide_page']}"
+        if tt["subtitles"]:
+            ttx = ("" if ttx == "-" else ttx + "+") + f"S{tt['subtitle_page']}"
         play = st(f'lulzycast-ts@{ch}.service')
         if c.get("on_demand"):
             play, srt = ("watched" if play == "active" else "idle"), "shared"

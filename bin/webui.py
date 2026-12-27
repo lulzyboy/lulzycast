@@ -94,6 +94,33 @@ def check_password(pw, stored):
         return False
 
 
+MAX_SRT = 4 << 20
+SUBTITLE_DELAY = 1.0
+SRT_TIME = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})")
+
+
+def parse_srt(data):
+    """SubRip (or WebVTT) bytes -> [[start s, end s, text], ...] sorted by start."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    cues = []
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
+        lines = block.strip("\n").split("\n")
+        for i, line in enumerate(lines):
+            m = SRT_TIME.search(line)
+            if m:
+                g = [int(x) for x in m.groups()]
+                start = g[0] * 3600 + g[1] * 60 + g[2] + int(m.group(4).ljust(3, "0")) / 1000
+                end = g[4] * 3600 + g[5] * 60 + g[6] + int(m.group(8).ljust(3, "0")) / 1000
+                body = "\n".join(lines[i + 1:]).strip()
+                if body and end > start:
+                    cues.append([round(start, 3), round(end, 3), body[:500]])
+                break
+    return sorted(cues)
+
+
 def read_kv(path):
     out = {}
     try:
@@ -496,6 +523,8 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def log_message(self, fmt, *args):
+        if self.path.startswith("/api/subtitles") and len(args) > 1 and str(args[1]) == "200":
+            return   # the OBS script sends every 30 s: log only failures
         if self.command != "GET":
             log(f"{self.client_address[0]} {fmt % args}")
 
@@ -572,6 +601,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/login":
             return self.login()
+        if path == "/api/subtitles":   # from the OBS script: the channel's subtitle key, no session
+            return self.subtitles()
         s = self.session()
         if not s:
             return self.send(401, {"error": "login required"})
@@ -587,6 +618,50 @@ class Handler(BaseHTTPRequestHandler):
         except subprocess.TimeoutExpired:
             return self.send(504, {"error": "timed out"})
         except Exception as e:
+            return self.send(400, {"error": str(e)})
+
+    def subtitles(self):
+        """POST /api/subtitles?channel=<id>&pos=<ms>[&file=<name>][&stop=1], header
+        X-Subtitle-Key, body = the .srt playing. Writes <runtime>/<id>_subtitles.json
+        for the channel's teletext.py: media position 0 was at now - pos."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        ch = (q.get("channel") or [""])[0]
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_SRT:
+                return self.send(413, {"error": "subtitle file too large"})
+            body = self.rfile.read(n) if n > 0 else b""
+            raw = load_raw()
+            c = raw.get("channels", {}).get(ch)
+            key = str((c or {}).get("subtitle_key", ""))
+            if not c or not c.get("subtitles") or not key or \
+                    not hmac.compare_digest(self.headers.get("X-Subtitle-Key", "").encode(), key.encode()):
+                time.sleep(1)   # no fast guessing
+                return self.send(403, {"error": "unknown channel, subtitles off, or wrong key"})
+            delay = float(c.get("subtitle_delay", SUBTITLE_DELAY))
+            path = os.path.join(raw.get("runtime_dir", "/run/lulzycast-ts"), f"{ch}_subtitles.json")
+            name = (q.get("file") or [""])[0][:200]
+            if (q.get("stop") or [""])[0] in ("1", "true"):
+                cues, t0 = [], 0.0
+            else:
+                pos = float((q.get("pos") or ["0"])[0]) / 1000.0
+                if not 0 <= pos < 7 * 86400:
+                    return self.send(400, {"error": "pos is the media position in milliseconds"})
+                cues = parse_srt(body)
+                t0 = time.time() - pos
+                try:   # same file, same start within 0.5 s: keep the first estimate (no jitter)
+                    with open(path, encoding="utf-8") as f:
+                        old = json.load(f)
+                    if old.get("file") == name and old.get("cues") == cues and abs(old.get("t0", 0) - t0) < 0.5:
+                        t0 = old["t0"]
+                except (OSError, ValueError, AttributeError):
+                    pass
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"file": name, "t0": t0, "delay": delay, "cues": cues}, f, ensure_ascii=False)
+            os.replace(tmp, path)
+            return self.send(200, {"ok": True, "lines": len(cues), "delay": delay})
+        except (ValueError, OSError) as e:
             return self.send(400, {"error": str(e)})
 
     def static(self, name, ctype):

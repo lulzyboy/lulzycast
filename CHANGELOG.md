@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Subtitles from OBS** (`"subtitles"`, "Subtitles from OBS" in the panel): an OBS script
+  (`obs/lulzycast_subtitles.lua`) sends the .srt of the file a Media Source plays, and the
+  channel carries it as a teletext subtitle page (888 by default, listed in the PMT, so
+  players show it as a subtitle track). Timed on the server with a per-channel delay;
+  nothing goes inside the video, so any encoder works.
+
 ## 1.2.3
 
 - **BISS per channel** (`"biss_key"`, "BISS key" in the panel): scrambles the channel with

@@ -12,6 +12,14 @@ file is re-read whenever it changes. Invalid packets (bad Hamming/parity, e.g.
 blank-filled X/25-X/27) are skipped so strict decoders don't reject the page.
 The header row gets a live HH:MM:SS clock (classic teletext look) unless
 --no-clock is given.
+
+--subtitles FILE adds a live subtitle page (default 888), listed in the PMT as
+teletext subtitles: TVs show it on that page, players (VLC, Kodi, tvheadend)
+as a subtitle track. FILE is JSON written by lulzycast-web when the OBS script
+sends a subtitle file: {"t0": unix time of media position 0, "delay": seconds,
+"cues": [[start, end, text], ...]}. The line due at now - delay - t0 is sent
+as soon as it changes (boxed, double height, at the bottom), and cleared when
+it ends. A FILE not refreshed for SUB_STALE seconds counts as stopped.
 """
 
 import argparse
@@ -37,6 +45,12 @@ PES_INTERVAL = 0.040        # one PES per video frame (25 Hz)
 UNITS_PER_PES = 15          # 736-byte PES (4 TS packets): 46-byte header+data_id, 15 x 46-byte data units
                             # (15 VBI lines per frame, lines 7-21: about 160 kb/s; a 26-packet page takes 2 PES)
 PSI_INTERVAL = 0.100
+SUB_STALE = 120             # the OBS script refreshes the schedule every 30 s
+SUB_WIDTH = 34              # 40 columns - double height, white, 2x start box, 2x end box
+# English G0 set differs from ASCII: 0x23 is "£", 0x5F is "#", [ \ ] ^ ` { | } ~ are symbols.
+SUB_MAP = {"£": "#", "#": "_", "_": "-", "[": "(", "]": ")", "\\": "/", "^": " ", "`": "'",
+           "{": "(", "}": ")", "|": "!", "~": "-", "\u2013": "-", "\u2014": "-", "\u2018": "'",
+           "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2026": "...", "\u266a": "#", "\u266b": "#"}
 
 
 def odd_parity(c):
@@ -109,6 +123,7 @@ class TSWriter:
     def __init__(self, out, pid, pmt_pid, service_id, language, pages):
         self.out, self.pid, self.pmt_pid, self.sid = out, pid, pmt_pid, service_id
         self.language, self.pages = language, pages
+        self.sub_page = None   # (magazine, page byte) of the live subtitle page
         self.cc = {}
 
     def packet(self, pid, payload, pusi):
@@ -139,10 +154,12 @@ class TSWriter:
         def is_subtitle(pkts):
             return bool(UNHAM.get(pkts[0][7], 0) & 0x8)
         first = self.pages[:1]
-        subs = [p for p in self.pages[1:] if is_subtitle(p[2])]
+        subs = [(p[0], p[1]) for p in self.pages[1:] if is_subtitle(p[2])]
+        if self.sub_page and self.sub_page not in subs:
+            subs.insert(0, self.sub_page)
+        listed = [(0x01, p[0], p[1]) for p in first] + [(0x02, m, pg) for m, pg in subs]
         entries = b""
-        for n, (mag, page, pkts) in enumerate((first + subs)[:20]):
-            ttype = 0x01 if n == 0 else 0x02
+        for ttype, mag, page in listed[:20]:
             entries += self.language.encode()[:3] + bytes([(ttype << 3) | (mag & 7), page])
         desc = bytes([0x56, len(entries)]) + entries
         es = bytes([0x06]) + (0xE000 | self.pid).to_bytes(2, "big") + (0xF000 | len(desc)).to_bytes(2, "big") + desc
@@ -152,6 +169,7 @@ class TSWriter:
         return self.section(0, pat) + self.section(self.pmt_pid, pmt)
 
     def pes(self, pts, lines):
+        """lines: 42-byte packets; (data_unit_id, packet) tuples for subtitle packets."""
         p = pts & ((1 << 33) - 1)
         pts_b = bytes([0x21 | ((p >> 29) & 0x0E), (p >> 22) & 0xFF, 0x01 | ((p >> 14) & 0xFE),
                        (p >> 7) & 0xFF, 0x01 | ((p << 1) & 0xFE)])
@@ -160,13 +178,116 @@ class TSWriter:
         data = b"\x10"  # data_identifier: EBU data (EN 300 472)
         for n in range(UNITS_PER_PES):
             if n < len(lines):
-                # data_unit_id 0x02 = EBU teletext non-subtitle; field_parity=1, line_offset 7+n;
-                # framing code 0xE4; MRAG + data bytes are sent bit-reversed.
-                data += bytes([0x02, 0x2C, 0xE0 | (7 + n), 0xE4]) + bytes(REVERSE[c] for c in lines[n])
+                # data_unit_id 0x02 = EBU teletext non-subtitle (0x03 subtitle); field_parity=1,
+                # line_offset 7+n; framing code 0xE4; MRAG + data bytes are sent bit-reversed.
+                duid, pkt = lines[n] if isinstance(lines[n], tuple) else (0x02, lines[n])
+                data += bytes([duid, 0x2C, 0xE0 | (7 + n), 0xE4]) + bytes(REVERSE[c] for c in pkt)
             else:
                 data += bytes([0xFF, 0x2C]) + b"\xFF" * 44
         pes = head + data
         return b"".join(self.packet(self.pid, pes[i:i + 184], i == 0) for i in range(0, len(pes), 184))
+
+
+# ------------------------------------------------------------------ live subtitles
+def sub_text(text):
+    """Cue text -> lines of teletext bytes (English G0), wrapped to SUB_WIDTH."""
+    import html
+    import re
+    import unicodedata
+    text = re.sub(r"\{[^}]*\}", "", re.sub(r"<[^>]*>", "", html.unescape(text)))  # <i>, {\\an8}
+    out = []
+    for para in text.replace("\r", "").split("\n"):
+        words, line = para.split(), ""
+        for w in words:
+            while len(w) > SUB_WIDTH:
+                if line:
+                    out.append(line); line = ""
+                out.append(w[:SUB_WIDTH]); w = w[SUB_WIDTH:]
+            if line and len(line) + 1 + len(w) > SUB_WIDTH:
+                out.append(line); line = w
+            else:
+                line = f"{line} {w}" if line else w
+        if line:
+            out.append(line)
+    def enc(s):
+        b = bytearray()
+        for ch in s:
+            ch = SUB_MAP.get(ch, ch)
+            if len(ch) == 1 and ord(ch) > 0x7E:
+                ch = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode() or "?"
+            for c in ch:
+                b.append(0x23 if c == "£" else (ord(c) if 0x20 <= ord(c) <= 0x7E else 0x3F))
+        return bytes(b)
+    return [enc(s) for s in out[-4:]]
+
+
+def sub_header(mag, page, erase=True, subtitle=True):
+    """X/0 for a subtitle page: C4 erase, C6 subtitle, C7 suppress header, C8 update."""
+    ctrl = [page & 0xF, page >> 4, 0, 0x8 if erase else 0, 0, 0x8 if subtitle else 0, 0x3, 0]
+    if not subtitle:   # filler header xFF: subcode 3F7F, nothing set
+        ctrl = [page & 0xF, page >> 4, 0xF, 0x7, 0xF, 0x3, 0, 0]
+    mrag = bytes([HAM84[mag & 7], HAM84[0]])
+    return mrag + bytes(HAM84[v] for v in ctrl) + bytes(odd_parity(0x20) for _ in range(32))
+
+
+def sub_page_packets(mag, page, lines):
+    """The packets that put `lines` (or nothing: clears) on the subtitle page."""
+    pkts = [sub_header(mag, page)]
+    double = len(lines) <= 2
+    rows = {1: [22], 2: [20, 22]}.get(len(lines)) if double else list(range(24 - len(lines), 24))
+    for row, text in zip(rows or [], lines):
+        body = (bytes([0x0D]) if double else b"") + bytes([0x07, 0x0B, 0x0B]) + text + bytes([0x0A, 0x0A])
+        pad = (40 - len(body)) // 2
+        raw = (b" " * pad + body).ljust(40, b" ")[:40]
+        pkts.append(bytes([HAM84[(mag & 7) | ((row & 1) << 3)], HAM84[row >> 1]]) + bytes(odd_parity(c) for c in raw))
+    # close the page at once (decoders show it when the next header of the magazine arrives)
+    pkts.append(sub_header(mag, 0xFF, erase=False, subtitle=False))
+    return [(0x03, p) for p in pkts]
+
+
+class Subtitles:
+    """The schedule file from lulzycast-web -> the subtitle page's packets when they change."""
+
+    def __init__(self, path, mag, page):
+        self.path, self.mag, self.page = path, mag, page
+        self.mtime, self.t0, self.delay, self.cues = None, 0.0, 0.0, []
+        self.shown = None      # index of the cue on screen, None = blank
+        self.next_check = 0.0
+
+    def load(self, now_mono):
+        if now_mono < self.next_check:
+            return
+        self.next_check = now_mono + 0.5
+        try:
+            st = os.stat(self.path)
+            if st.st_mtime != self.mtime:
+                import json
+                with open(self.path, encoding="utf-8") as f:
+                    d = json.load(f)
+                self.t0, self.delay = float(d.get("t0", 0)), float(d.get("delay", 0))
+                self.cues = sorted((float(s), float(e), str(t)) for s, e, t in d.get("cues", []))
+                self.mtime = st.st_mtime
+                print(f"teletext: subtitles: {len(self.cues)} line(s)", file=sys.stderr, flush=True)
+            if time.time() - st.st_mtime > SUB_STALE and self.cues:
+                print("teletext: subtitles: no update from the sender for a while, stopping", file=sys.stderr, flush=True)
+                self.cues = []
+        except (OSError, ValueError, TypeError) as e:
+            if self.mtime is not None:
+                print(f"teletext: subtitles: cannot read {self.path}: {e}", file=sys.stderr, flush=True)
+            self.mtime, self.cues = None, []
+
+    def due(self):
+        """Packets to send now (None if the page is already right)."""
+        import bisect
+        pos = time.time() - self.delay - self.t0
+        i = bisect.bisect_right(self.cues, (pos, float("inf"), "")) - 1
+        cur = i if i >= 0 and self.cues[i][1] > pos else None
+        if cur is not None and cur == self.shown:
+            return None
+        if cur is None and self.shown is None:
+            return None
+        self.shown = cur
+        return sub_page_packets(self.mag, self.page, sub_text(self.cues[cur][2]) if cur is not None else [])
 
 
 def header_with_clock(pkt, tz):
@@ -179,7 +300,7 @@ def header_with_clock(pkt, tz):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("t42", nargs="+", help="teletext source file(s) (.t42); pages are cycled in order")
+    ap.add_argument("t42", nargs="*", help="teletext source file(s) (.t42); pages are cycled in order")
     ap.add_argument("--pid", type=int, required=True)
     ap.add_argument("--pmt-pid", type=int, default=4096)
     ap.add_argument("--service-id", type=int, default=1)
@@ -188,13 +309,23 @@ def main():
     ap.add_argument("--no-clock", action="store_true")
     ap.add_argument("--output", default="-", help="file/FIFO to write (default stdout)")
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds (testing)")
+    ap.add_argument("--subtitles", default="", help="live subtitle schedule (JSON from lulzycast-web)")
+    ap.add_argument("--subtitle-page", type=int, default=888)
     a = ap.parse_args()
+    if not a.t42 and not a.subtitles:
+        ap.error("give a .t42 file, --subtitles, or both")
 
     tz = ZoneInfo(a.timezone) if a.timezone and ZoneInfo else None
     out = sys.stdout.buffer if a.output == "-" else open(a.output, "wb", buffering=0)
     files = {path: {"mtime": None, "pages": []} for path in a.t42}
     pages = []
     w = TSWriter(out, a.pid, a.pmt_pid, a.service_id, a.language, pages)
+    subs = None
+    if a.subtitles:
+        if not 100 <= a.subtitle_page <= 899:
+            ap.error("--subtitle-page must be 100-899")
+        smag, spage = a.subtitle_page // 100 % 8, int(str(a.subtitle_page)[1:], 16)
+        subs, w.sub_page = Subtitles(a.subtitles, smag, spage), (smag, spage)
     start = time.monotonic()
     next_pes = next_psi = next_check = start
     queue = []
@@ -233,8 +364,14 @@ def main():
             next_pes += PES_INTERVAL
             if now - next_pes > 1.0:                 # stalled >1 s (FIFO blocked): resync instead of bursting
                 next_pes = now + PES_INTERVAL
-            lines = []
-            while pages and len(lines) < UNITS_PER_PES:
+            lines, sub_pes = [], False
+            if subs:
+                subs.load(now)
+                # only between pages: rows after our header would belong to the subtitle page
+                at_boundary = not queue or (UNHAM[queue[0][0]] >> 3 == 0 and UNHAM[queue[0][1]] == 0)
+                if at_boundary and (pkts := subs.due()):
+                    lines, sub_pes = pkts, True   # a PES of its own
+            while not sub_pes and pages and len(lines) < UNITS_PER_PES:
                 if not queue:
                     # Close the last page of every magazine with a filler header (page xFF)
                     # like real inserters do: decoders treat a page as complete only when

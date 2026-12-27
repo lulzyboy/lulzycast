@@ -273,6 +273,7 @@ the older key `rtsp_source` is still accepted), `service_id`, `service_name`, `p
 `service_provider` (operator shown for this channel; default the global one),
 `teletext` (true/false), `teletext_file` (own T42 for this channel), `teletext_pid`
 (default video_pid+2), `teletext_language`, `teletext_guide_page` (100-899),
+`subtitles`, `subtitle_page`, `subtitle_delay`, `subtitle_key` (see "Subtitles from OBS"),
 `srt_latency_ms`, `srt_passphrase`, `http_audio_bitrate`, `http_audio_codec`,
 `http_muxrate`, `audio_tracks` (list of `mp2`, `ac3`, `aac` in PMT order; overrides the
 global key), `ac3_pid` (default video_pid+3), `aac_pid` (default video_pid+4),
@@ -444,6 +445,45 @@ once the key is entered; nobody without it can.
 * Setting, changing or removing the key restarts that channel once.
 * The monitor descrambles its sample before checking the sound, so alerts still work.
 * BISS-1 only: no BISS-E (encrypted keys) and no other CA systems.
+
+## Subtitles from OBS
+
+If the channel's video comes from OBS playing files, the subtitles of those files can go
+out as a teletext subtitle page (888 by default). TVs show it on that page or with the
+Subtitles button; VLC, Kodi, tvheadend and enigma2 boxes list it as a subtitle track.
+
+1. On the channel's card in the panel, tick **"Subtitles from OBS"**, press **New key**,
+   and Review & apply (the channel restarts once).
+2. On the PC with OBS: Tools -> Scripts -> + and pick `obs/lulzycast_subtitles.lua`
+   (from this repo, or `/opt/lulzycast/obs/` on the server). Fill in:
+   * **Media Source**: the source playing the files.
+   * **Panel address**: how the PC reaches the settings page, e.g.
+     `http://your-server:8088/`. Behind a reverse proxy with a password, put it in the
+     address: `https://user:pass@your-server/panel/`. The PC's address has to be in
+     the panel's `web.allow` list, like any other client.
+   * **Channel id** and **Subtitle key** from the channel's card.
+3. For each file it finds `film.srt` (or `film.en.srt`, `film.eng.srt`) next to
+   `film.mkv`, or in the subtitles folder if you set one. No .srt? With "Extract" ticked
+   it takes the first text subtitle track out of the video with ffmpeg (ffmpeg has to be
+   installed on the PC). Picture subtitles (PGS from Blu-rays, VobSub from DVDs) need
+   turning into .srt first, e.g. with Subtitle Edit's OCR.
+
+How it works: when a file starts, and every 30 s while it plays, the script sends the
+whole .srt and how far into the file OBS is. The server works out when each line is due
+and puts it on the page; nothing goes inside the video, so it works with any encoder
+(QuickSync too). Captions sent from OBS's own caption feature aren't used.
+
+* **"Subtitle delay"**: the picture takes a moment to get from OBS to the viewers, the
+  subtitles don't. Watch the channel: subtitles too early, raise it; too late, lower it.
+  Default 1 s. Changing it (or the key) restarts nothing.
+* Lines are boxed, double height, at the bottom, up to 34 characters wide (longer ones
+  wrap). Teletext's English character set: accents are dropped (é -> e).
+* When OBS stops playing, the page clears. If the script goes quiet for 2 minutes
+  (OBS closed), the page stops too.
+* Pausing clears the page and playing again sends at once; after a seek forwards the
+  lines catch up at the next send (up to 30 s).
+* Works with the channel's teletext on or off: off, the teletext PID only carries the
+  subtitle page.
 
 ## Settings web page
 

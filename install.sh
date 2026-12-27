@@ -110,6 +110,8 @@ install -m 644 "$SRC"/bin/web/redbutton/index.html "$SRC"/bin/web/redbutton/app.
                "$PREFIX/bin/web/redbutton/"
 install -m 644 "$SRC/README.md" "$SRC/TELETEXT.md" "$SRC/VERSION" "$PREFIX/"
 [[ -f "$SRC/TUTORIAL.md" ]] && install -m 644 "$SRC/TUTORIAL.md" "$PREFIX/"
+install -d -m 755 "$PREFIX/obs"
+install -m 644 "$SRC/obs/lulzycast_subtitles.lua" "$PREFIX/obs/"
 install -m 644 "$SRC/config/channels.json.example" "$ETC/channels.json.example"
 # Teletext page(s): installed once, then yours to edit (re-read live, no restart needed)
 [[ -f "$ETC/teletext.t42" ]] || install -m 644 "$SRC/config/teletext.example.t42" "$ETC/teletext.t42"
