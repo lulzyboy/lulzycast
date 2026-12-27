@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- OBS subtitle script: says where it sends each file ("sending 55 line(s) from X.srt to
+  https://server/panel/ (channel ...)") and the server's answer for every file, and
+  repeats a problem (no .srt, settings missing, no answer) for each new file instead
+  of only once, so a quiet log no longer hides what's wrong.
+
 ## 1.2.8
 
 - Fix: on SD 16:9 channels the fault screen was letterboxed and stretched sideways

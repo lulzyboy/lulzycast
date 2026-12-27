@@ -26,8 +26,12 @@ local RESP = TMP .. SEP .. "lulzycast_subtitles_resp.txt"
 local BODY = TMP .. SEP .. "lulzycast_subtitles_body.srt"
 
 local function log(msg) obs.script_log(obs.LOG_INFO, msg) end
-local function once(msg)   -- the same problem is logged once, not every second
+local function once(msg)   -- the same problem is logged once per file, not every second
     if not st.said[msg] then st.said[msg] = true; log(msg) end
+end
+
+local function where()     -- the panel address without a password in it
+    return (S.url:gsub("//[^/@]*@", "//"))
 end
 
 -- ---------------------------------------------------------------- run a program (no window)
@@ -117,6 +121,12 @@ local function send(path, pos)
         local data = obs.os_quick_read_utf8_file(srt)
         if not data or #data == 0 then return end
         obs.os_quick_write_utf8_file(BODY, data, #data, false)
+        if st.announce then
+            st.announce = false
+            local _, n = data:gsub("%-%->", "")
+            log("sending " .. n .. " line(s) from " .. basename(srt) .. " to " .. where() ..
+                " (channel " .. S.channel .. ")")
+        end
         url = url .. "&pos=" .. math.floor(pos) .. "&file=" .. urlenc(basename(path))
         table.insert(args, "-H"); table.insert(args, "Content-Type: application/x-subrip")
         table.insert(args, "--data-binary"); table.insert(args, "@" .. BODY)
@@ -137,7 +147,7 @@ local function check_resp()
         if r ~= st.last_resp then st.last_resp = r; log("server: " .. r) end
     elseif st.sent_at and os.time() - st.sent_at > 25 then
         st.sent_at = nil
-        log("no answer from " .. endpoint():gsub("//[^/@]*@", "//") .. " (address, password or network?)")
+        log("no answer from " .. where() .. " (address, password or network?)")
     end
 end
 
@@ -161,7 +171,11 @@ local function tick()
     if playing and file ~= "" then
         local restarted = pos + 2000 < st.last_pos       -- looped back to the start
         if file ~= st.file or restarted or not st.playing or os.time() - st.last_send >= S.every then
-            if file ~= st.file then log("playing " .. basename(file)) end
+            if file ~= st.file then
+                log("playing " .. basename(file))
+                st.said, st.last_resp, st.announce = {}, "", true
+                os.remove(RESP)   -- the last file's answer is not this one's
+            end
             st.file = file
             send(file, pos)
         end
