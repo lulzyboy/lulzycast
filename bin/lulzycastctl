@@ -225,7 +225,7 @@ def validate(cfg):
                 print(f"warning: {ch}: no DVB subtitle track until python3-pil is installed (page "
                       f"{tt['subtitle_page']} still works)", file=sys.stderr)
         validate_subtitles(c, ch, {int(x["teletext_guide_page"]) for x in cfg["channels"].values()
-                                   if str(x.get("teletext_guide_page", "")).isdigit()})
+                                   if str(x.get("teletext_guide_page", "")).isdigit()}, cfg["channels"])
         if tt["pages"]:
             if not os.path.isfile(tt["file"]):
                 raise ConfigError(f"{ch}: teletext file not found: {tt['file']}")
@@ -318,7 +318,7 @@ except (ImportError, ValueError):
     _HAVE_PIL = False
 
 
-def validate_subtitles(c, ch, guide_pages):
+def validate_subtitles(c, ch, guide_pages, chans=None):
     for k in ("subtitles", "subtitle_dvb"):
         if k in c and not isinstance(c[k], bool):
             raise ConfigError(f"{ch}: {k} must be true or false")
@@ -329,12 +329,19 @@ def validate_subtitles(c, ch, guide_pages):
         d = c["subtitle_delay"]
         if isinstance(d, bool) or not isinstance(d, (int, float)) or not 0 <= d <= 60:
             raise ConfigError(f"{ch}: subtitle_delay is seconds, 0-60 (got {d})")
+    src = c.get("subtitles_from", "")
+    if src not in ("", None):
+        # another channel's OBS uploads are copied to this one (e.g. an SD copy of an HD channel)
+        if not isinstance(src, str) or src == ch or src not in (chans or {}):
+            raise ConfigError(f"{ch}: subtitles_from must be the id of another channel (got {src})")
     if not c.get("subtitles"):
         return
     page = int(c.get("subtitle_page", SUBTITLE_PAGE))
     if page in guide_pages:
         raise ConfigError(f"{ch}: subtitle page {page} is also a teletext guide page")
     key = str(c.get("subtitle_key", ""))
+    if src and not key:
+        return   # gets its subtitles from the other channel: no OBS script of its own
     if not re.match(r"^[A-Za-z0-9_-]{16,128}$", key):
         raise ConfigError(f"{ch}: subtitles need a subtitle_key: 16+ letters, digits, - or _ "
                           "(what the OBS script sends; the panel can make one)")
@@ -876,7 +883,7 @@ EPG_ONLY_KEYS = ("xmltv_id", "epg_url", "nowplaying_url", "nowplaying_file", "te
 
 # Channel keys lulzycast-web reads for every subtitle upload (teletext.py gets the delay
 # in the schedule file): no restart.
-SUBTITLE_LIVE_KEYS = ("subtitle_delay", "subtitle_key")
+SUBTITLE_LIVE_KEYS = ("subtitle_delay", "subtitle_key", "subtitles_from")
 
 
 # Channel keys a playout picks up while it runs (SDT file from epg_generator.py).
@@ -1447,6 +1454,10 @@ def cmd_rename(args):
         if old in m.get("channels", []):
             m["channels"] = [new if k == old else k for k in m["channels"]]
             print(f"multiplex '{name}' now lists '{new}'")
+    for k, c in raw["channels"].items():
+        if c.get("subtitles_from") == old:
+            c["subtitles_from"] = new
+            print(f"'{k}' now gets its subtitles from '{new}'")
     validate(merged(raw))
     save_raw(args.config, raw)
     print(f"renamed '{old}' to '{new}' in {args.config} (backup: {args.config}.bak).")

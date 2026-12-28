@@ -435,6 +435,7 @@ function renameChannel(k) {
         : (draft.channels[n] || (draft.multiplexes || {})[n]) ? n + " is already used by a channel or multiplex" : "";
       if (bad) { msg.replaceChildren(h("div", { class: "msg bad" }, bad)); return false; }
       draft.channels = Object.fromEntries(Object.entries(draft.channels).map(([x, c]) => [x === k ? n : x, c]));
+      for (const o of Object.values(draft.channels)) if (o.subtitles_from === k) o.subtitles_from = n;
       for (const m of Object.values(draft.multiplexes || {}))
         if (Array.isArray(m.channels)) m.channels = m.channels.map((x) => (x === k ? n : x));
       RENAMED[n] = RENAMED[k] || k; delete RENAMED[k];
@@ -523,6 +524,9 @@ function channelCard(k, c) {
         hint: "This channel's today page (and 7-day schedule) on every channel that carries teletext." }),
       field(c, "subtitles", "Subtitles from OBS (teletext page, also a subtitle track)", { type: "bool", wide: true,
         hint: "Run the Lulzycast OBS subtitle script on the PC playing the files. Works with teletext off too. Changing it restarts the channel once." }),
+      field(c, "subtitles_from", "Subtitles from another channel", { type: "select",
+        options: [["", "no: its own OBS script"]].concat(Object.keys(draft.channels).filter((x) => x !== k).map((x) => [x, x])),
+        hint: "For a copy of a channel (e.g. its SD version): it shows the lines that channel's OBS script sends, so it needs no script or key of its own. Its own delay below is used if set. No restart." }),
       field(c, "subtitle_dvb", "Also as a DVB subtitle track (what most TVs' Subtitles button shows)", { type: "bool", def: true, wide: true,
         hint: "Drawn as pictures, so accents and \u266a show too. Needs python3-pil on the server. Changing it restarts the channel once." }),
       h("div", { class: "row" },

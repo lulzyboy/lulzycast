@@ -121,6 +121,14 @@ def parse_srt(data):
     return sorted(cues)
 
 
+def write_schedule(path, name, t0, delay, cues):
+    """<runtime>/<id>_subtitles.json, read by the channel's teletext.py."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"file": name, "t0": t0, "delay": delay, "cues": cues}, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
 def read_kv(path):
     out = {}
     try:
@@ -623,7 +631,8 @@ class Handler(BaseHTTPRequestHandler):
     def subtitles(self):
         """POST /api/subtitles?channel=<id>&pos=<ms>[&file=<name>][&stop=1], header
         X-Subtitle-Key, body = the .srt playing. Writes <runtime>/<id>_subtitles.json
-        for the channel's teletext.py: media position 0 was at now - pos."""
+        for the channel's teletext.py: media position 0 was at now - pos. Channels
+        with "subtitles_from": <id> get a copy (with their own subtitle_delay)."""
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         ch = (q.get("channel") or [""])[0]
         try:
@@ -639,7 +648,8 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(1)   # no fast guessing
                 return self.send(403, {"error": "unknown channel, subtitles off, or wrong key"})
             delay = float(c.get("subtitle_delay", SUBTITLE_DELAY))
-            path = os.path.join(raw.get("runtime_dir", "/run/lulzycast-ts"), f"{ch}_subtitles.json")
+            rt = raw.get("runtime_dir", "/run/lulzycast-ts")
+            path = os.path.join(rt, f"{ch}_subtitles.json")
             name = (q.get("file") or [""])[0][:200]
             if (q.get("stop") or [""])[0] in ("1", "true"):
                 cues, t0 = [], 0.0
@@ -656,11 +666,18 @@ class Handler(BaseHTTPRequestHandler):
                         t0 = old["t0"]
                 except (OSError, ValueError, AttributeError):
                     pass
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"file": name, "t0": t0, "delay": delay, "cues": cues}, f, ensure_ascii=False)
-            os.replace(tmp, path)
-            return self.send(200, {"ok": True, "lines": len(cues), "delay": delay})
+            write_schedule(path, name, t0, delay, cues)
+            # channels with "subtitles_from": this one get the same lines, with their own delay
+            copies = []
+            for k, o in raw.get("channels", {}).items():
+                if k != ch and o.get("subtitles") and o.get("subtitles_from") == ch:
+                    write_schedule(os.path.join(rt, f"{k}_subtitles.json"), name, t0,
+                                   float(o.get("subtitle_delay", delay)), cues)
+                    copies.append(k)
+            out = {"ok": True, "lines": len(cues), "delay": delay}
+            if copies:
+                out["also"] = copies
+            return self.send(200, out)
         except (ValueError, OSError) as e:
             return self.send(400, {"error": str(e)})
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Subtitles from another channel**: a channel can show the subtitles another channel's
+  OBS script sends (e.g. an SD copy of an HD channel), with its own delay if needed. No
+  second OBS script, no key, no restart. In the panel under "Subtitles from OBS", or
+  `"subtitles_from": "<id>"` in channels.json. Changing a channel's id updates it.
+
 ## 1.2.10
 
 - Fix: the monitor could report continuity errors a channel didn't have when the CPU was
