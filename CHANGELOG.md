@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.11
 
 - **Subtitles from another channel**: a channel can show the subtitles another channel's
   OBS script sends (e.g. an SD copy of an HD channel), with its own delay if needed. No
