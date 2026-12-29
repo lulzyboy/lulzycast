@@ -329,6 +329,12 @@ def validate_subtitles(c, ch, guide_pages, chans=None):
         d = c["subtitle_delay"]
         if isinstance(d, bool) or not isinstance(d, (int, float)) or not 0 <= d <= 60:
             raise ConfigError(f"{ch}: subtitle_delay is seconds, 0-60 (got {d})")
+    if "web_subtitles" in c and not isinstance(c["web_subtitles"], bool):
+        raise ConfigError(f"{ch}: web_subtitles must be true or false")
+    if "web_subtitle_delay" in c:
+        d = c["web_subtitle_delay"]
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or not -30 <= d <= 60:
+            raise ConfigError(f"{ch}: web_subtitle_delay is seconds, -30 to 60 (got {d})")
     src = c.get("subtitles_from", "")
     if src not in ("", None):
         # another channel's OBS uploads are copied to this one (e.g. an SD copy of an HD channel)
@@ -759,6 +765,24 @@ def render_nginx_snippet(cfg, cfg_path):
             "    add_header Cache-Control no-cache always;\n"
             "    gzip on; gzip_types application/json application/javascript text/css;\n"
             "}\n\n")
+    if any(c.get("subtitles") and c.get("web_subtitles") for c in enabled_channels(cfg).values()):
+        redbutton += (
+            "# Subtitles for web players (lulzycast-subtitles.js + one .json per channel,\n"
+            "# written by lulzycast-web when the OBS script sends)\n"
+            "location = /subtitles/lulzycast-subtitles.js {\n"
+            f"    alias {os.path.join(PREFIX, 'bin', 'web', 'subtitles', 'lulzycast-subtitles.js')};\n"
+            "    default_type application/javascript;\n"
+            "    add_header Access-Control-Allow-Origin '*' always;\n"
+            "    add_header Cache-Control 'public, max-age=3600' always;\n"
+            "}\n"
+            "location ^~ /subtitles/ {\n"
+            f"    alias {os.path.join(STATE_DIR, 'web-subtitles')}/;\n"
+            "    types { application/json json; }\n"
+            "    default_type application/json;\n"
+            "    add_header Access-Control-Allow-Origin '*' always;\n"
+            "    add_header Cache-Control no-store always;\n"
+            "    gzip on; gzip_types application/json;\n"
+            "}\n\n")
     playlist = (f"{deny}    default_type audio/x-mpegurl;\n"
                 "    add_header Access-Control-Allow-Origin '*' always;\n"
                 "    add_header Cache-Control no-cache always;\n"
@@ -883,7 +907,7 @@ EPG_ONLY_KEYS = ("xmltv_id", "epg_url", "nowplaying_url", "nowplaying_file", "te
 
 # Channel keys lulzycast-web reads for every subtitle upload (teletext.py gets the delay
 # in the schedule file): no restart.
-SUBTITLE_LIVE_KEYS = ("subtitle_delay", "subtitle_key", "subtitles_from")
+SUBTITLE_LIVE_KEYS = ("subtitle_delay", "subtitle_key", "subtitles_from", "web_subtitles", "web_subtitle_delay")
 
 
 # Channel keys a playout picks up while it runs (SDT file from epg_generator.py).

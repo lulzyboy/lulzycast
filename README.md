@@ -284,7 +284,7 @@ the older key `rtsp_source` is still accepted), `service_id`, `service_name`, `p
 `service_provider` (operator shown for this channel; default the global one),
 `teletext` (true/false), `teletext_file` (own T42 for this channel), `teletext_pid`
 (default video_pid+2), `teletext_language`, `teletext_guide_page` (100-899),
-`subtitles`, `subtitle_page`, `subtitle_delay`, `subtitle_key`, `subtitles_from`, `subtitle_dvb`,
+`subtitles`, `subtitle_page`, `subtitle_delay`, `subtitle_key`, `subtitles_from`, `web_subtitles`, `web_subtitle_delay`, `subtitle_dvb`,
 `subtitle_dvb_pid` (default video_pid+6) (see "Subtitles from OBS"),
 `srt_latency_ms`, `srt_passphrase`, `http_audio_bitrate`, `http_audio_codec`,
 `http_muxrate`, `audio_tracks` (list of `mp2`, `ac3`, `aac` in PMT order; overrides the
@@ -510,6 +510,39 @@ and puts it on the page; nothing goes inside the video, so it works with any enc
   script or key of its own. If the copy runs a bit behind or ahead, give it its own
   "Subtitle delay"; empty, it uses the other channel's. Picking or changing it restarts
   nothing (ticking "Subtitles from OBS" restarts the copy once, as always).
+
+### Subtitles on a web player (HLS)
+
+HLS from MediaMTX can't carry subtitles, so the web page draws them instead, timed from
+the clock times in the HLS playlist. The lines then show in fullscreen, and in the
+browser's CC menu, however far behind live the viewer is.
+
+1. On the channel's card, tick **"Also for web players"**. Its lines are then public at
+   `https://<this server>/subtitles/<id>.json` (no key, no file names), and
+   `lulzycastctl apply` adds that to the nginx locations (restarts no channel).
+2. On the web page that plays the channel with hls.js, load the script from this server:
+
+   ```html
+   <script src="https://<this server>/subtitles/lulzycast-subtitles.js"></script>
+   ```
+
+   and right after `hls.attachMedia(video)`:
+
+   ```js
+   if (window.LulzycastSubtitles) LulzycastSubtitles.attach(video, hls);
+   ```
+
+   The channel id comes from the stream URL: the folder name without its last `_part`
+   (`.../music_1080/index.m3u8` -> `music`). Different names? Pass it:
+   `LulzycastSubtitles.attach(video, hls, { channel: "music" })`. Other options:
+   `show: false` (off until picked in the CC menu), `label`, `language`, `delay`.
+   Changing channel on the same `<video>`: call `attach` again.
+3. Subtitles early on the web page: raise **"Web subtitle delay"** (default 1 s: how
+   long the picture takes from OBS to the HLS server). No restart.
+
+Needs `#EXT-X-PROGRAM-DATE-TIME` in the playlists (MediaMTX writes it) and the HLS
+server's clock right (NTP). Safari playing HLS itself (no hls.js): pass `null` for
+`hls`. Apps and players opening the .m3u8 directly don't get them.
 
 ## Settings web page
 

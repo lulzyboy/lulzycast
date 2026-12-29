@@ -96,6 +96,8 @@ def check_password(pw, stored):
 
 MAX_SRT = 4 << 20
 SUBTITLE_DELAY = 1.0
+# public copies for web players (served by nginx at /subtitles/<id>.json, see lulzycastctl)
+WEB_SUBTITLES_DIR = os.environ.get("LULZYCAST_WEB_SUBTITLES", "/var/lib/lulzycast/web-subtitles")
 SRT_TIME = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})")
 
 
@@ -127,6 +129,51 @@ def write_schedule(path, name, t0, delay, cues):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"file": name, "t0": t0, "delay": delay, "cues": cues}, f, ensure_ascii=False)
     os.replace(tmp, path)
+
+
+def write_web_subtitles(ch, c, name, t0, cues, stop):
+    """<WEB_SUBTITLES_DIR>/<id>.json for lulzycast-subtitles.js: the last few files'
+    lines. Each item: "start" = the clock time its media position 0 shows on the web
+    stream, "from" = when it takes over from the item before (a new file, a seek, a
+    stop). No key, no file names: only what the viewers see anyway."""
+    if not c.get("web_subtitles"):
+        return
+    os.makedirs(WEB_SUBTITLES_DIR, mode=0o755, exist_ok=True)
+    path = os.path.join(WEB_SUBTITLES_DIR, f"{ch}.json")
+    now = time.time()
+    delay = float(c.get("web_subtitle_delay", SUBTITLE_DELAY))
+    start = (now if stop else t0) + delay
+    ident = hashlib.sha1(name.encode()).hexdigest()[:8] if not stop else ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            items = json.load(f).get("items", [])
+    except (OSError, ValueError, AttributeError):
+        items = []
+    last = items[-1] if items else None
+    if last and last.get("id") == ident and (stop or abs(last.get("start", 0) - start) < 0.5):
+        if not stop:
+            last["cues"] = cues                           # same file, same start: keep it
+    else:
+        # a new file takes over where it started; a seek or a stop from now on
+        frm = start if (not stop and (not last or last.get("id") != ident)) else now + delay
+        if last:
+            frm = max(frm, last.get("from", 0))
+        items.append({"id": ident, "from": round(frm, 3), "start": round(start, 3), "cues": cues})
+    # a viewer can be a few minutes behind live: keep what they may still be watching
+    # (an item ends where the next takes over)
+    items = [x for i, x in enumerate(items) if i + 1 == len(items) or items[i + 1]["from"] > now - 900][-4:]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"updated": round(now, 3), "items": items}, f, ensure_ascii=False)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def web_subtitles(ch, c, name, t0, cues, stop):
+    try:
+        write_web_subtitles(ch, c, name, t0, cues, stop)
+    except (OSError, ValueError) as e:   # never costs the channel its own subtitles
+        log(f"web subtitles for {ch}: {e}")
 
 
 def read_kv(path):
@@ -666,13 +713,16 @@ class Handler(BaseHTTPRequestHandler):
                         t0 = old["t0"]
                 except (OSError, ValueError, AttributeError):
                     pass
+            stop = not cues and (q.get("stop") or [""])[0] in ("1", "true")
             write_schedule(path, name, t0, delay, cues)
+            web_subtitles(ch, c, name, t0, cues, stop)
             # channels with "subtitles_from": this one get the same lines, with their own delay
             copies = []
             for k, o in raw.get("channels", {}).items():
                 if k != ch and o.get("subtitles") and o.get("subtitles_from") == ch:
                     write_schedule(os.path.join(rt, f"{k}_subtitles.json"), name, t0,
                                    float(o.get("subtitle_delay", delay)), cues)
+                    web_subtitles(k, o, name, t0, cues, stop)
                     copies.append(k)
             out = {"ok": True, "lines": len(cues), "delay": delay}
             if copies:

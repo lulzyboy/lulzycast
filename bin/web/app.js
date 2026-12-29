@@ -533,6 +533,9 @@ function channelCard(k, c) {
         field(c, "subtitle_page", "Subtitle page", { type: "number", placeholder: "888", hint: "Changing it restarts the channel once." }),
         field(c, "subtitle_delay", "Subtitle delay (seconds)", { type: "decimal", min: "0", max: "60", placeholder: "1.0",
           hint: "How long the picture takes to get here from OBS. Subtitles early: raise it. No restart." })),
+      field(c, "web_subtitles", "Also for web players (HLS pages using lulzycast-subtitles.js, see the README)", { type: "bool", wide: true }),
+      field(c, "web_subtitle_delay", "Web subtitle delay (seconds)", { type: "decimal", min: "-30", max: "60", placeholder: "1.0",
+        hint: "With the box above ticked, the lines are public at /subtitles/" + k + ".json for web players. This is how long the picture takes from OBS to the HLS server: early on the web page, raise it. No restart." }),
       (() => {
         const f = field(c, "subtitle_key", "Subtitle key (for the OBS script)", { optional: true, placeholder: "press New key",
           hint: "Paste it into the OBS script's settings. A new key needs a new paste there. No restart." });

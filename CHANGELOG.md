@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Subtitles on web players**: tick "Also for web players" on a channel and add
+  `lulzycast-subtitles.js` to the HLS page: the OBS subtitles show as a subtitle track,
+  timed from the HLS playlist's clock times (in fullscreen too, on/off in the CC menu).
+  Served by this server's nginx at `/subtitles/`. No restart.
+
 ## 1.2.11
 
 - **Subtitles from another channel**: a channel can show the subtitles another channel's

@@ -108,6 +108,8 @@ install -m 755 "$SRC"/bin/run_channel.sh "$SRC"/bin/run_srt.sh "$SRC"/bin/run_ud
                "$SRC"/bin/lulzycastctl "$PREFIX/bin/"
 install -d -m 755 "$PREFIX/bin/web"
 install -m 644 "$SRC"/bin/web/index.html "$SRC"/bin/web/app.js "$SRC"/bin/web/app.css "$PREFIX/bin/web/"
+install -d -m 755 "$PREFIX/bin/web/subtitles"
+install -m 644 "$SRC"/bin/web/subtitles/lulzycast-subtitles.js "$PREFIX/bin/web/subtitles/"
 install -d -m 755 "$PREFIX/bin/web/redbutton"
 install -m 644 "$SRC"/bin/web/redbutton/index.html "$SRC"/bin/web/redbutton/app.js "$SRC"/bin/web/redbutton/app.css \
                "$PREFIX/bin/web/redbutton/"
