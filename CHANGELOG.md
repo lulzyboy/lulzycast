@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.12
 
 - **Subtitles on web players**: tick "Also for web players" on a channel and add
   `lulzycast-subtitles.js` to the HLS page: the OBS subtitles show as a subtitle track,
