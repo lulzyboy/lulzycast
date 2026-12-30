@@ -284,7 +284,7 @@ the older key `rtsp_source` is still accepted), `service_id`, `service_name`, `p
 `service_provider` (operator shown for this channel; default the global one),
 `teletext` (true/false), `teletext_file` (own T42 for this channel), `teletext_pid`
 (default video_pid+2), `teletext_language`, `teletext_guide_page` (100-899),
-`subtitles`, `subtitle_page`, `subtitle_delay`, `subtitle_key`, `subtitles_from`, `web_subtitles`, `web_subtitle_delay`, `subtitle_dvb`,
+`subtitles`, `subtitle_page`, `subtitle_delay`, `subtitle_key`, `subtitles_from`, `subtitle_languages` (list of two-letter codes), `web_subtitles`, `web_subtitle_delay`, `subtitle_dvb`,
 `subtitle_dvb_pid` (default video_pid+6) (see "Subtitles from OBS"),
 `srt_latency_ms`, `srt_passphrase`, `http_audio_bitrate`, `http_audio_codec`,
 `http_muxrate`, `audio_tracks` (list of `mp2`, `ac3`, `aac` in PMT order; overrides the
@@ -510,6 +510,25 @@ and puts it on the page; nothing goes inside the video, so it works with any enc
   script or key of its own. If the copy runs a bit behind or ahead, give it its own
   "Subtitle delay"; empty, it uses the other channel's. Picking or changing it restarts
   nothing (ticking "Subtitles from OBS" restarts the copy once, as always).
+
+### Translated subtitles (more languages)
+
+The same lines in other languages, as more languages of the DVB subtitle track (TVs list
+them under their Subtitles button, VLC and Kodi as separate subtitle tracks) and in the
+web players' CC menu. Lulzycast doesn't translate: make the files however you like (a
+translation tool or service on the PC with the videos, after the .srt is made).
+
+1. On the channel's card, **"Translated subtitle languages"**: two-letter codes, e.g.
+   `de, pl, pt` (up to 7). Saving restarts the channel once.
+2. Next to `Song.srt` (or in the subtitles folder): `Song.de.srt`, `Song.pl.srt`,
+   `Song.pt.srt`. The OBS script sends each one it finds right after the original; a
+   missing one is skipped (the script's log says which once per file).
+3. They're timed with the original, so every language changes line together, and a
+   translation only shows while the original plays the same file.
+
+Teletext stays the original language (page 888): its character sets can't show most
+other languages properly. A channel with "Subtitles from another channel" (an SD copy)
+gets the translations it also lists on its own card.
 
 ### Subtitles on a web player (HLS)
 

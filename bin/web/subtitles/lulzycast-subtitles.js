@@ -14,8 +14,9 @@
  *   channel  the Lulzycast channel id; default: from the stream URL, the folder name
  *            without its last "_part" (".../music_1080/index.m3u8" -> "music")
  *   base     where the .json files are; default: where this script came from
- *   label    the track's name in the CC menu (default "Subtitles")
- *   language default "en"
+ *   label    the original track's name in the CC menu (default: its language, e.g. "English")
+ *   language the original's language code (default: from the server, else "en")
+ * Translations the channel sends (German, Polish, ...) get a CC menu entry each.
  *   show     false (default): off until picked in the CC menu; true: on from the start
  *   delay    extra seconds, + later, - earlier (default 0; the server has its own)
  */
@@ -25,6 +26,19 @@
   var BASE = me ? me.replace(/[^/]*([?#].*)?$/, "") : "/subtitles/";
   var POLL = 5000;          // ms between fetches of the channel's file
   var STALE = 150;          // s: no upload this long before the picture (OBS closed) -> nothing
+
+  // CC menu names; keys: the server's 2-letter translation codes and 3-letter original codes
+  var NAMES = { en: "English", eng: "English", de: "Deutsch", ger: "Deutsch", pl: "Polski", pol: "Polski",
+    pt: "Português", por: "Português", fr: "Français", fre: "Français", es: "Español", spa: "Español",
+    it: "Italiano", ita: "Italiano", nl: "Nederlands", dut: "Nederlands", sv: "Svenska", swe: "Svenska",
+    da: "Dansk", dan: "Dansk", no: "Norsk", nor: "Norsk", fi: "Suomi", fin: "Suomi", et: "Eesti", est: "Eesti",
+    lv: "Latviešu", lav: "Latviešu", lt: "Lietuvių", lit: "Lietuvių", ru: "Русский", rus: "Русский",
+    uk: "Українська", ukr: "Українська", cs: "Čeština", cze: "Čeština", sk: "Slovenčina", slo: "Slovenčina",
+    hu: "Magyar", hun: "Magyar", ro: "Română", rum: "Română", el: "Ελληνικά", gre: "Ελληνικά",
+    tr: "Türkçe", tur: "Türkçe", hr: "Hrvatski", hrv: "Hrvatski", sl: "Slovenščina", slv: "Slovenščina",
+    bg: "Български", bul: "Български", sr: "Српски", srp: "Српски", ar: "العربية", ara: "العربية",
+    he: "עברית", heb: "עברית" };
+  var TWO = { eng: "en", ger: "de", pol: "pl", por: "pt", fre: "fr", spa: "es", ita: "it", dut: "nl" };
 
   function guessChannel(url) {
     var m = /\/([A-Za-z0-9_]+)\/[^/]*$/.exec(String(url || "").split(/[?#]/)[0]);
@@ -60,18 +74,26 @@
     var extra = Number(opts.delay) || 0;
     addStyle();
 
-    // one track per <video>, kept when the stream changes (tracks can't be removed)
-    var track = video._lulzycastTrack;
-    if (!track) {
-      track = video._lulzycastTrack = video.addTextTrack("subtitles", opts.label || "Subtitles", opts.language || "en");
-      track.mode = opts.show === true ? "showing" : "hidden";   // off until picked in the CC menu
+    // one track per language per <video>, kept when the stream changes (tracks can't be
+    // removed); "" = the original. Off until picked in the CC menu (show: true: original on)
+    var tracks = video._lulzycastTracks = video._lulzycastTracks || {};
+    function track(lang, original) {
+      if (!tracks[lang]) {
+        var label = lang ? (NAMES[lang] || lang) : (opts.label || NAMES[original] || "Subtitles");
+        var code = lang || opts.language || TWO[original] || original || "en";
+        tracks[lang] = video.addTextTrack("subtitles", label, code);
+        tracks[lang].mode = !lang && opts.show === true ? "showing" : "hidden";
+      }
+      return tracks[lang];
     }
     var Cue = window.VTTCue || window.TextTrackCue;
     var data = null, built = "", stopped = false, timer = null;
 
     function clear() {
-      var c = track.cues;
-      if (c) for (var i = c.length - 1; i >= 0; i--) track.removeCue(c[i]);
+      for (var l in tracks) {
+        var c = tracks[l].cues;
+        if (c) for (var i = c.length - 1; i >= 0; i--) tracks[l].removeCue(c[i]);
+      }
     }
 
     function build() {
@@ -86,15 +108,21 @@
       clear();
       if (!fresh) return;
       var items = data.items || [];
+      track("", data.original);   // the original first: it heads the CC menu
       for (var i = 0; i < items.length; i++) {
         // item i is on from its "from" until the next one's
         var it = items[i], from = (it.from || it.start) + extra;
         var until = i + 1 < items.length ? (items[i + 1].from || items[i + 1].start) + extra : Infinity;
-        for (var j = 0; j < (it.cues || []).length; j++) {
-          var q = it.cues[j];
-          var a = Math.max(it.start + extra + q[0], from), b = Math.min(it.start + extra + q[1], until);
-          if (b <= a) continue;
-          try { track.addCue(new Cue(a - zero, b - zero, q[2])); } catch (e) { /* old browser */ }
+        var sets = [["", it.cues || []]];
+        for (var l in (it.langs || {})) sets.push([l, it.langs[l] || []]);
+        for (var k = 0; k < sets.length; k++) {
+          var t = track(sets[k][0], data.original), cues = sets[k][1];
+          for (var j = 0; j < cues.length; j++) {
+            var q = cues[j];
+            var a = Math.max(it.start + extra + q[0], from), b = Math.min(it.start + extra + q[1], until);
+            if (b <= a) continue;
+            try { t.addCue(new Cue(a - zero, b - zero, q[2])); } catch (e) { /* old browser */ }
+          }
         }
       }
     }

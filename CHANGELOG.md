@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Translated subtitles**: "Translated subtitle languages" on a channel (e.g. `de, pl,
+  pt`); the OBS script sends `Song.de.srt` etc. with the original, and each goes out as
+  another language of the DVB subtitle track and in the web players' CC menu.
 - Web subtitles start off: viewers turn them on in the player's CC menu (`show: true`
   for the old behaviour).
 - **Channel logos in the playlist**: "Logo URL" on a channel's card (or `"logo"` in

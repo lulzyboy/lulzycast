@@ -8,6 +8,9 @@
 -- With "Extract" ticked and no .srt found, ffmpeg takes the first text subtitle
 -- track out of the video. When a file starts, and every 30 s while it plays, the
 -- whole .srt and the position are sent; the server does the timing.
+-- Translations: if the channel has more subtitle languages (e.g. de, pl, pt on its card),
+-- film.de.srt, film.pl.srt, ... next to film.srt (or in the subtitles folder) are sent
+-- with it and go out as more languages of the subtitle track.
 -- Uses curl (part of Windows 10 and 11), started without a window.
 
 obs = obslua
@@ -17,13 +20,15 @@ local S = {
     extract = true, ffmpeg = "ffmpeg", every = 30,
 }
 local st = { file = nil, last_send = 0, last_pos = 0, playing = false,
-             tried = {}, last_resp = "", srt_for = {}, said = {}, sent_at = nil }
+             tried = {}, last_resp = "", srt_for = {}, said = {}, sent_at = nil,
+             langs = {} }   -- the channel's translations, from the server's answer
 
 local WIN = package.config:sub(1, 1) == "\\"
 local TMP = (WIN and (os.getenv("TEMP") or "C:\\Windows\\Temp") or "/tmp")
 local SEP = WIN and "\\" or "/"
 local RESP = TMP .. SEP .. "lulzycast_subtitles_resp.txt"
 local BODY = TMP .. SEP .. "lulzycast_subtitles_body.srt"
+local NULL = WIN and "NUL" or "/dev/null"
 
 local function log(msg) obs.script_log(obs.LOG_INFO, msg) end
 local function once(msg)   -- the same problem is logged once per file, not every second
@@ -102,6 +107,16 @@ local function find_srt(path)
     return nil
 end
 
+local function find_translation(path, lang)
+    local names = {}
+    if S.folder ~= "" then table.insert(names, S.folder .. SEP .. stem(basename(path)) .. "." .. lang .. ".srt") end
+    table.insert(names, stem(path) .. "." .. lang .. ".srt")
+    for _, n in ipairs(names) do
+        if obs.os_file_exists(n) then return n end
+    end
+    return nil
+end
+
 local function endpoint()
     local u = S.url
     if u:sub(-1) ~= "/" then u = u .. "/" end
@@ -130,6 +145,29 @@ local function send(path, pos)
         url = url .. "&pos=" .. math.floor(pos) .. "&file=" .. urlenc(basename(path))
         table.insert(args, "-H"); table.insert(args, "Content-Type: application/x-subrip")
         table.insert(args, "--data-binary"); table.insert(args, "@" .. BODY)
+        -- the translations, in the same curl run right after the original (--next)
+        local found, missing = {}, {}
+        for _, lang in ipairs(st.langs) do
+            local t = find_translation(path, lang)
+            local td = t and obs.os_quick_read_utf8_file(t)
+            if td and #td > 0 then
+                local tb = TMP .. SEP .. "lulzycast_subtitles_body." .. lang .. ".srt"
+                obs.os_quick_write_utf8_file(tb, td, #td, false)
+                table.insert(args, url); url = nil
+                for _, a in ipairs({ "--next", "-s", "-m", "20", "-o", NULL, "-H", "X-Subtitle-Key: " .. S.key,
+                                     "-H", "Content-Type: application/x-subrip", "--data-binary", "@" .. tb }) do
+                    table.insert(args, a)
+                end
+                url = endpoint() .. "&pos=" .. math.floor(pos) .. "&file=" .. urlenc(basename(path)) .. "&lang=" .. lang
+                table.insert(found, lang)
+            else
+                table.insert(missing, stem(basename(path)) .. "." .. lang .. ".srt")
+            end
+        end
+        if #st.langs > 0 then
+            once("translations for " .. basename(path) .. ": " .. (#found > 0 and table.concat(found, ", ") or "none") ..
+                 (#missing > 0 and (" (no " .. table.concat(missing, ", ") .. ")") or ""))
+        end
     else
         url = url .. "&stop=1"
         table.insert(args, "-d"); table.insert(args, "")
@@ -145,6 +183,12 @@ local function check_resp()
     if r and r ~= "" then
         st.sent_at = nil
         if r ~= st.last_resp then st.last_resp = r; log("server: " .. r) end
+        local l = r:match('"languages"%s*:%s*%[([^%]]*)%]')
+        if l then
+            local langs = {}
+            for code in l:gmatch('"([%a][%a])"') do table.insert(langs, code) end
+            st.langs = langs
+        end
     elseif st.sent_at and os.time() - st.sent_at > 25 then
         st.sent_at = nil
         log("no answer from " .. where() .. " (address, password or network?)")

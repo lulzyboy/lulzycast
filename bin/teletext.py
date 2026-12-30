@@ -131,6 +131,7 @@ class TSWriter:
         self.language, self.pages = language, pages
         self.sub_page = None   # (magazine, page byte) of the live subtitle page
         self.dvb_pid, self.dvb_hd = None, False
+        self.dvb_langs = []    # more DVB subtitle languages: (ISO 639-2 code, composition page)
         self.cc = {}
 
     def packet(self, pid, payload, pusi):
@@ -188,8 +189,11 @@ class TSWriter:
         desc = bytes([0x56, len(entries)]) + entries
         es = bytes([0x06]) + (0xE000 | self.pid).to_bytes(2, "big") + (0xF000 | len(desc)).to_bytes(2, "big") + desc
         if self.dvb_pid:
-            # subtitling_descriptor: language, type 0x10 (normal) / 0x14 (normal, HD), pages 1/1
-            sd = self.language.encode()[:3] + bytes([0x14 if self.dvb_hd else 0x10, 0, 1, 0, 1])
+            # subtitling_descriptor: language, type 0x10 (normal) / 0x14 (normal, HD), then the
+            # composition and ancillary page: 1 for the original, 2, 3, ... for the translations
+            sd = b""
+            for lang, page in [(self.language, 1)] + self.dvb_langs:
+                sd += lang.encode()[:3] + bytes([0x14 if self.dvb_hd else 0x10]) + page.to_bytes(2, "big") + page.to_bytes(2, "big")
             sd = bytes([0x59, len(sd)]) + sd
             es += bytes([0x06]) + (0xE000 | self.dvb_pid).to_bytes(2, "big") + (0xF000 | len(sd)).to_bytes(2, "big") + sd
         body = self.sid.to_bytes(2, "big") + bytes([0xC1, 0x00, 0x00]) + \
@@ -287,6 +291,8 @@ class Subtitles:
     def __init__(self, path, mag, page):
         self.path, self.mag, self.page = path, mag, page
         self.mtime, self.t0, self.delay, self.cues = None, 0.0, 0.0, []
+        self.file = ""
+        self.gate = None       # a translation: shown only while the original plays the same file
         self.shown = None      # index of the cue on screen, None = blank
         self.next_check = 0.0
 
@@ -301,20 +307,26 @@ class Subtitles:
                 with open(self.path, encoding="utf-8") as f:
                     d = json.load(f)
                 self.t0, self.delay = float(d.get("t0", 0)), float(d.get("delay", 0))
+                self.file = str(d.get("file", ""))
                 self.cues = sorted((float(s), float(e), str(t)) for s, e, t in d.get("cues", []))
                 self.mtime = st.st_mtime
-                print(f"teletext: subtitles: {len(self.cues)} line(s)", file=sys.stderr, flush=True)
+                if not self.gate:
+                    print(f"teletext: subtitles: {len(self.cues)} line(s)", file=sys.stderr, flush=True)
             if time.time() - st.st_mtime > SUB_STALE and self.cues:
-                print("teletext: subtitles: no update from the sender for a while, stopping", file=sys.stderr, flush=True)
+                if not self.gate:
+                    print("teletext: subtitles: no update from the sender for a while, stopping", file=sys.stderr, flush=True)
                 self.cues = []
         except (OSError, ValueError, TypeError) as e:
-            if self.mtime is not None:
+            if self.mtime is not None and not (self.gate and isinstance(e, FileNotFoundError)):
                 print(f"teletext: subtitles: cannot read {self.path}: {e}", file=sys.stderr, flush=True)
             self.mtime, self.cues = None, []
 
     def current(self):
         """Index of the cue due now, or None."""
         import bisect
+        g = self.gate
+        if g and (not g.cues or g.file != self.file):   # another file now: not this translation
+            return None
         pos = time.time() - self.delay - self.t0
         i = bisect.bisect_right(self.cues, (pos, float("inf"), "")) - 1
         return i if i >= 0 and self.cues[i][1] > pos else None
@@ -385,9 +397,9 @@ def dvb_segment(stype, body, page=1):
 class DvbSubs:
     """Cue text -> DVB subtitle display sets (PES payloads)."""
 
-    def __init__(self, fmt_file):
+    def __init__(self, fmt_file, page_id=1):
         from PIL import ImageFont   # noqa: F401  (fails early without python3-pil)
-        self.fmt_file, self.fonts = fmt_file, {}
+        self.fmt_file, self.fonts, self.page_id = fmt_file, {}, page_id
         self.width, self.height = self.size()
         self.page_ver = self.obj_ver = 0
         self.shown, self.last_set, self.last_sent = None, None, -1e9
@@ -458,21 +470,21 @@ class DvbSubs:
         hd = (self.width, self.height) != (720, 576)
         self.page_ver = (self.page_ver + 1) & 0xF
         dds = dvb_segment(0x14, bytes([0x07]) + (self.width - 1).to_bytes(2, "big")
-                          + (self.height - 1).to_bytes(2, "big")) if hd else b""
+                          + (self.height - 1).to_bytes(2, "big"), page=self.page_id) if hd else b""
         r = self.render(text) if text else None
         if r is None:   # empty page: clears the screen
             self.pcs_body = (bytes([5]), b"")
-            pcs = dvb_segment(0x10, bytes([5, (self.page_ver << 4) | (2 << 2) | 3]))
-            return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"") + b"\xFF"
+            pcs = dvb_segment(0x10, bytes([5, (self.page_ver << 4) | (2 << 2) | 3]), page=self.page_id)
+            return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"", page=self.page_id) + b"\xFF"
         x, y, w, h, pix = r
         if state == 2:
             self.obj_ver = (self.obj_ver + 1) & 0xF
         v = self.obj_ver
         regions = bytes([0, 0xFF]) + x.to_bytes(2, "big") + y.to_bytes(2, "big")
         self.pcs_body = (bytes([60]), regions)
-        pcs = dvb_segment(0x10, bytes([60, (self.page_ver << 4) | (state << 2) | 3]) + regions)
+        pcs = dvb_segment(0x10, bytes([60, (self.page_ver << 4) | (state << 2) | 3]) + regions, page=self.page_id)
         rcs = dvb_segment(0x11, bytes([0, (v << 4) | 0x0F]) + w.to_bytes(2, "big") + h.to_bytes(2, "big")
-                          + bytes([0x4B, 0, 0, 0x03]) + bytes([0, 0, 0x00, 0x00, 0xF0, 0x00]))
+                          + bytes([0x4B, 0, 0, 0x03]) + bytes([0, 0, 0x00, 0x00, 0xF0, 0x00]), page=self.page_id)
         clut = bytearray([0, (v << 4) | 0x0F])
         for i in range(16):   # 0 transparent, 1-15 black..white (outline + antialiasing)
             yv = 0 if i == 0 else 16 + round(219 * (i - 1) / 14)
@@ -484,8 +496,8 @@ class DvbSubs:
             body += b"\x00"
         if len(body) > 65000:
             return None
-        ods = dvb_segment(0x13, body)
-        return b"\x20\x00" + dds + pcs + rcs + dvb_segment(0x12, bytes(clut)) + ods + dvb_segment(0x80, b"") + b"\xFF"
+        ods = dvb_segment(0x13, body, page=self.page_id)
+        return b"\x20\x00" + dds + pcs + rcs + dvb_segment(0x12, bytes(clut), page=self.page_id) + ods + dvb_segment(0x80, b"", page=self.page_id) + b"\xFF"
 
     def keepalive(self):
         """The current page composition again, same version, normal case: decoders keep
@@ -493,9 +505,9 @@ class DvbSubs:
         timeout, regions = self.pcs_body
         hd = (self.width, self.height) != (720, 576)
         dds = dvb_segment(0x14, bytes([0x07]) + (self.width - 1).to_bytes(2, "big")
-                          + (self.height - 1).to_bytes(2, "big")) if hd else b""
-        pcs = dvb_segment(0x10, timeout + bytes([(self.page_ver << 4) | (0 << 2) | 3]) + regions)
-        return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"") + b"\xFF"
+                          + (self.height - 1).to_bytes(2, "big"), page=self.page_id) if hd else b""
+        pcs = dvb_segment(0x10, timeout + bytes([(self.page_ver << 4) | (0 << 2) | 3]) + regions, page=self.page_id)
+        return b"\x20\x00" + dds + pcs + dvb_segment(0x80, b"", page=self.page_id) + b"\xFF"
 
     def due(self, subs, now_mono):
         """PES payload to send now, or None."""
@@ -539,6 +551,8 @@ def main():
     ap.add_argument("--subtitle-page", type=int, default=888)
     ap.add_argument("--dvbsub-pid", type=int, default=0, help="also send the subtitles as a DVB subtitle track on this PID")
     ap.add_argument("--dvbsub-format", default="", help='file with "WIDTH HEIGHT ..." of the video (default 720x576)')
+    ap.add_argument("--subtitle-lang", action="append", default=[], metavar="LANG=SCHEDULE",
+                    help="a translation as another DVB subtitle language, e.g. ger=/run/x_subtitles.de.json")
     a = ap.parse_args()
     if not a.t42 and not a.subtitles:
         ap.error("give a .t42 file, --subtitles, or both")
@@ -554,12 +568,22 @@ def main():
             ap.error("--subtitle-page must be 100-899")
         smag, spage = a.subtitle_page // 100 % 8, int(str(a.subtitle_page)[1:], 16)
         subs, w.sub_page = Subtitles(a.subtitles, smag, spage), (smag, spage)
-    dvb = None
+    dvb, extras = None, []
     if subs and a.dvbsub_pid:
         try:
             dvb = DvbSubs(a.dvbsub_format)
             w.dvb_pid, w.dvb_hd = a.dvbsub_pid, (dvb.width, dvb.height) != (720, 576)
             print(f"teletext: DVB subtitles on PID {a.dvbsub_pid} at {dvb.width}x{dvb.height}", file=sys.stderr, flush=True)
+            for n, spec in enumerate(a.subtitle_lang[:7]):   # composition pages 2-8
+                lang, _, path = spec.partition("=")
+                if len(lang) != 3 or not path:
+                    ap.error(f"--subtitle-lang wants LANG=SCHEDULE (got {spec})")
+                ls = Subtitles(path, smag, spage)
+                ls.gate = subs
+                extras.append((ls, DvbSubs(a.dvbsub_format, page_id=n + 2)))
+                w.dvb_langs.append((lang, n + 2))
+            if extras:
+                print(f"teletext: DVB subtitles also in {', '.join(l for l, _ in w.dvb_langs)}", file=sys.stderr, flush=True)
         except ImportError:
             print("teletext: no DVB subtitle track: python3-pil (Pillow) is not installed", file=sys.stderr, flush=True)
     start = time.monotonic()
@@ -606,6 +630,10 @@ def main():
                 subs.load(now)
                 if dvb and (payload := dvb.due(subs, now)):
                     buf += w.dvb_pes(clock + 18000, payload)
+                for ls, ldvb in extras:          # the translations, each on its own page
+                    ls.load(now)
+                    if payload := ldvb.due(ls, now):
+                        buf += w.dvb_pes(clock + 18000, payload)
                 # only between pages: rows after our header would belong to the subtitle page
                 at_boundary = not queue or (UNHAM[queue[0][0]] >> 3 == 0 and UNHAM[queue[0][1]] == 0)
                 if at_boundary and (pkts := subs.due()):

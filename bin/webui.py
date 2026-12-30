@@ -168,13 +168,17 @@ def write_web_subtitles(ch, c, name, t0, cues, stop):
         frm = start if (not stop and (not last or last.get("id") != ident)) else now + delay
         if last:
             frm = max(frm, last.get("from", 0))
-        items.append({"id": ident, "from": round(frm, 3), "start": round(start, 3), "cues": cues})
+        item = {"id": ident, "from": round(frm, 3), "start": round(start, 3), "cues": cues}
+        if last and last.get("id") == ident and last.get("langs") and not stop:
+            item["langs"] = last["langs"]                 # a seek: the translations still fit
+        items.append(item)
     # a viewer can be a few minutes behind live: keep what they may still be watching
     # (an item ends where the next takes over)
     items = [x for i, x in enumerate(items) if i + 1 == len(items) or items[i + 1]["from"] > now - 900][-4:]
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"updated": round(now, 3), "items": items}, f, ensure_ascii=False)
+        json.dump({"updated": round(now, 3), "original": c.get("teletext_language", "eng"), "items": items},
+                  f, ensure_ascii=False)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
 
@@ -184,6 +188,28 @@ def web_subtitles(ch, c, name, t0, cues, stop):
         write_web_subtitles(ch, c, name, t0, cues, stop)
     except (OSError, ValueError) as e:   # never costs the channel its own subtitles
         log(f"web subtitles for {ch}: {e}")
+
+
+def web_translation(ch, c, name, lang, cues):
+    """Add a translation's lines to the web file's item for the same file (if any)."""
+    if not c.get("web_subtitles"):
+        return
+    path = os.path.join(WEB_SUBTITLES_DIR, f"{ch}.json")
+    ident = hashlib.sha1(name.encode()).hexdigest()[:8]
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        items = d.get("items", [])
+        if not items or items[-1].get("id") != ident:
+            return
+        items[-1].setdefault("langs", {})[lang] = cues
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except (OSError, ValueError, AttributeError) as e:
+        log(f"web subtitles for {ch} ({lang}): {e}")
 
 
 def read_kv(path):
@@ -686,10 +712,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": str(e)})
 
     def subtitles(self):
-        """POST /api/subtitles?channel=<id>&pos=<ms>[&file=<name>][&stop=1], header
-        X-Subtitle-Key, body = the .srt playing. Writes <runtime>/<id>_subtitles.json
-        for the channel's teletext.py: media position 0 was at now - pos. Channels
-        with "subtitles_from": <id> get a copy (with their own subtitle_delay)."""
+        """POST /api/subtitles?channel=<id>&pos=<ms>[&file=<name>][&lang=<xx>][&stop=1],
+        header X-Subtitle-Key, body = the .srt playing. Writes <runtime>/<id>_subtitles.json
+        for the channel's teletext.py: media position 0 was at now - pos. &lang=de: a
+        translation of the same file (<id>_subtitles.de.json, timed like the original).
+        Channels with "subtitles_from": <id> get a copy (with their own subtitle_delay)."""
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         ch = (q.get("channel") or [""])[0]
         try:
@@ -708,6 +735,11 @@ class Handler(BaseHTTPRequestHandler):
             rt = raw.get("runtime_dir", "/run/lulzycast-ts")
             path = os.path.join(rt, f"{ch}_subtitles.json")
             name = (q.get("file") or [""])[0][:200]
+            lang = (q.get("lang") or [""])[0]
+            if lang:
+                if lang not in c.get("subtitle_languages", []):
+                    return self.send(400, {"error": f"{lang} isn't one of this channel's subtitle languages"})
+                return self.translation(raw, ch, c, rt, name, lang, body, q)
             if (q.get("stop") or [""])[0] in ("1", "true"):
                 cues, t0 = [], 0.0
             else:
@@ -726,6 +758,9 @@ class Handler(BaseHTTPRequestHandler):
             stop = not cues and (q.get("stop") or [""])[0] in ("1", "true")
             write_schedule(path, name, t0, delay, cues)
             web_subtitles(ch, c, name, t0, cues, stop)
+            if stop:   # the translations stop too
+                for l in c.get("subtitle_languages", []):
+                    write_schedule(os.path.join(rt, f"{ch}_subtitles.{l}.json"), "", 0.0, delay, [])
             # channels with "subtitles_from": this one get the same lines, with their own delay
             copies = []
             for k, o in raw.get("channels", {}).items():
@@ -733,13 +768,41 @@ class Handler(BaseHTTPRequestHandler):
                     write_schedule(os.path.join(rt, f"{k}_subtitles.json"), name, t0,
                                    float(o.get("subtitle_delay", delay)), cues)
                     web_subtitles(k, o, name, t0, cues, stop)
+                    if stop:
+                        for l in o.get("subtitle_languages", []):
+                            write_schedule(os.path.join(rt, f"{k}_subtitles.{l}.json"), "", 0.0, delay, [])
                     copies.append(k)
             out = {"ok": True, "lines": len(cues), "delay": delay}
+            if c.get("subtitle_languages"):   # the OBS script sends these translations too
+                out["languages"] = c["subtitle_languages"]
             if copies:
                 out["also"] = copies
             return self.send(200, out)
         except (ValueError, OSError) as e:
             return self.send(400, {"error": str(e)})
+
+    def translation(self, raw, ch, c, rt, name, lang, body, q):
+        """A translated .srt of the file the original is playing: same timing (t0, delay)
+        as the original's schedule, so the languages change line together."""
+        if (q.get("stop") or [""])[0] in ("1", "true"):
+            return self.send(400, {"error": "stop is sent without lang (it stops every language)"})
+        cues = parse_srt(body)
+        try:
+            with open(os.path.join(rt, f"{ch}_subtitles.json"), encoding="utf-8") as f:
+                main = json.load(f)
+        except (OSError, ValueError):
+            main = {}
+        if main.get("file") != name or not main.get("cues"):
+            return self.send(409, {"error": "send the original first: it isn't playing this file"})
+        t0 = float(main.get("t0", 0))
+        write_schedule(os.path.join(rt, f"{ch}_subtitles.{lang}.json"), name, t0, float(main.get("delay", 0)), cues)
+        web_translation(ch, c, name, lang, cues)
+        for k, o in raw.get("channels", {}).items():
+            if k != ch and o.get("subtitles") and o.get("subtitles_from") == ch and lang in o.get("subtitle_languages", []):
+                d = float(o.get("subtitle_delay", main.get("delay", 0)))
+                write_schedule(os.path.join(rt, f"{k}_subtitles.{lang}.json"), name, t0, d, cues)
+                web_translation(k, o, name, lang, cues)
+        return self.send(200, {"ok": True, "lang": lang, "lines": len(cues)})
 
     def static(self, name, ctype):
         try:

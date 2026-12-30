@@ -540,6 +540,11 @@ while true; do
     if [[ "${SUBTITLES:-0}" == 1 && "${DVBSUB:-0}" == 1 ]]; then
       if /usr/bin/python3 -c "import PIL" 2>/dev/null; then
         TT_ARGS+=(--dvbsub-pid "$DVBSUB_PID" --dvbsub-format "$FMT_FILE")
+        # translations ("de:ger pl:pol"): more languages on the same DVB track, each read
+        # from its own schedule (<ch>_subtitles.<code>.json, written by lulzycast-web)
+        for lp in ${SUBTITLE_LANGS:-}; do
+          TT_ARGS+=(--subtitle-lang "${lp#*:}=${RUNTIME_DIR}/${CH}_subtitles.${lp%%:*}.json")
+        done
       else
         echo "lulzycast-ts@${CH}: no DVB subtitle track: python3-pil is not installed" >&2; DVBSUB=0
       fi

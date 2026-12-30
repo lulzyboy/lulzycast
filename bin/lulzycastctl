@@ -305,6 +305,7 @@ def teletext_settings(cfg, c):
         "subtitle_page": int(c.get("subtitle_page", SUBTITLE_PAGE)),
         "dvb": subs and bool(c.get("subtitle_dvb", True)),            # ... + a DVB subtitle track
         "dvb_pid": int(c.get("subtitle_dvb_pid", int(c["video_pid"]) + 6)),
+        "langs": list(c.get("subtitle_languages", [])) if subs else [],  # ... + translations
         "file": f,
         "pid": int(c.get("teletext_pid", int(c["video_pid"]) + 2)),
         "language": c.get("teletext_language", t.get("language", "eng")),
@@ -314,6 +315,12 @@ def teletext_settings(cfg, c):
 
 
 SUBTITLE_PAGE = 888
+# translated subtitle languages: file/upload code -> ISO 639-2 code for DVB (EN 300 468)
+SUBTITLE_LANGS = {"en": "eng", "de": "ger", "pl": "pol", "pt": "por", "fr": "fre", "es": "spa",
+                  "it": "ita", "nl": "dut", "sv": "swe", "da": "dan", "no": "nor", "fi": "fin",
+                  "et": "est", "lv": "lav", "lt": "lit", "ru": "rus", "uk": "ukr", "cs": "cze",
+                  "sk": "slo", "hu": "hun", "ro": "rum", "el": "gre", "tr": "tur", "hr": "hrv",
+                  "sl": "slv", "bg": "bul", "sr": "srp", "ar": "ara", "he": "heb"}
 try:
     import importlib.util as _ilu
     _HAVE_PIL = _ilu.find_spec("PIL") is not None   # DVB subtitles are drawn with Pillow
@@ -338,6 +345,14 @@ def validate_subtitles(c, ch, guide_pages, chans=None):
         d = c["web_subtitle_delay"]
         if isinstance(d, bool) or not isinstance(d, (int, float)) or not -30 <= d <= 60:
             raise ConfigError(f"{ch}: web_subtitle_delay is seconds, -30 to 60 (got {d})")
+    langs = c.get("subtitle_languages", [])
+    if not isinstance(langs, list) or any(l not in SUBTITLE_LANGS for l in langs) or len(set(langs)) != len(langs) \
+            or len(langs) > 7:
+        raise ConfigError(f"{ch}: subtitle_languages is a list of up to 7 different language codes from "
+                          f"{', '.join(SUBTITLE_LANGS)} (got {langs})")
+    main = c.get("teletext_language", "eng")
+    if any(SUBTITLE_LANGS[l] == main for l in langs):
+        raise ConfigError(f"{ch}: subtitle_languages: {main} is already the original subtitles' language")
     src = c.get("subtitles_from", "")
     if src not in ("", None):
         # another channel's OBS uploads are copied to this one (e.g. an SD copy of an HD channel)
@@ -668,6 +683,7 @@ def channel_env(cfg, ch):
         "SUBTITLE_PAGE": tt["subtitle_page"],
         "DVBSUB": 1 if tt["dvb"] else 0,
         "DVBSUB_PID": tt["dvb_pid"],
+        "SUBTITLE_LANGS": " ".join(f"{l}:{SUBTITLE_LANGS[l]}" for l in tt["langs"]) if tt["dvb"] else "",
         "TT_FILE": tt["file"],
         "TT_PID": tt["pid"],
         "HBBTV": 1 if c.get("hbbtv") else 0,

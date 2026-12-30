@@ -529,6 +529,14 @@ function channelCard(k, c) {
       field(c, "subtitles_from", "Subtitles from another channel", { type: "select",
         options: [["", "no: its own OBS script"]].concat(Object.keys(draft.channels).filter((x) => x !== k).map((x) => [x, x])),
         hint: "For a copy of a channel (e.g. its SD version): it shows the lines that channel's OBS script sends, so it needs no script or key of its own. Its own delay below is used if set. No restart." }),
+      (() => {   // translations: a list in channels.json, typed as "de, pl, pt"
+        const cur = Array.isArray(c.subtitle_languages) ? c.subtitle_languages.join(", ") : "";
+        const input = h("input", { value: cur, placeholder: "e.g. de, pl, pt", onchange: (e) => {
+          const v = e.target.value.toLowerCase().split(/[\s,;]+/).filter(Boolean);
+          setp(c, "subtitle_languages", v.length ? v : undefined); updateSavebar(); } });
+        return h("label", { class: "f wide" }, "Translated subtitle languages", input,
+          h("span", { class: "hint" }, "Two-letter codes. The OBS script then also sends Song.de.srt, Song.pl.srt, ... and each goes out as another language of the DVB subtitle track (and the web players' CC menu). Teletext stays the original. Changing it restarts the channel once."));
+      })(),
       field(c, "subtitle_dvb", "Also as a DVB subtitle track (what most TVs' Subtitles button shows)", { type: "bool", def: true, wide: true,
         hint: "Drawn as pictures, so accents and \u266a show too. Needs python3-pil on the server. Changing it restarts the channel once." }),
       h("div", { class: "row" },
