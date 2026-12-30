@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Web subtitles start off: viewers turn them on in the player's CC menu (`show: true`
+  for the old behaviour).
 - **Channel logos in the playlist**: "Logo URL" on a channel's card (or `"logo"` in
   channels.json) goes into the playlist as `tvg-logo`, which IPTV players show next to
   the channel. No restart.

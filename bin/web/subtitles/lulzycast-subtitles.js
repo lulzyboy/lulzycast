@@ -16,7 +16,7 @@
  *   base     where the .json files are; default: where this script came from
  *   label    the track's name in the CC menu (default "Subtitles")
  *   language default "en"
- *   show     true (default): on from the start; false: off until picked in the CC menu
+ *   show     false (default): off until picked in the CC menu; true: on from the start
  *   delay    extra seconds, + later, - earlier (default 0; the server has its own)
  */
 (function () {
@@ -64,7 +64,7 @@
     var track = video._lulzycastTrack;
     if (!track) {
       track = video._lulzycastTrack = video.addTextTrack("subtitles", opts.label || "Subtitles", opts.language || "en");
-      track.mode = opts.show === false ? "hidden" : "showing";
+      track.mode = opts.show === true ? "showing" : "hidden";   // off until picked in the CC menu
     }
     var Cue = window.VTTCue || window.TextTrackCue;
     var data = null, built = "", stopped = false, timer = null;

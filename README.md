@@ -534,8 +534,9 @@ browser's CC menu, however far behind live the viewer is.
 
    The channel id comes from the stream URL: the folder name without its last `_part`
    (`.../music_1080/index.m3u8` -> `music`). Different names? Pass it:
-   `LulzycastSubtitles.attach(video, hls, { channel: "music" })`. Other options:
-   `show: false` (off until picked in the CC menu), `label`, `language`, `delay`.
+   `LulzycastSubtitles.attach(video, hls, { channel: "music" })`. They start off:
+   viewers turn them on in the player's CC menu (`show: true` to start with them on).
+   Other options: `label`, `language`, `delay`.
    Changing channel on the same `<video>`: call `attach` again.
 3. **"Web subtitle delay"**: empty, it's the channel's subtitle delay minus 1.5 s. The
    HLS clock is stamped where the stream enters the HLS server, a bit before this
