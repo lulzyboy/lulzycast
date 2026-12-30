@@ -280,7 +280,7 @@ the older key `rtsp_source` is still accepted), `service_id`, `service_name`, `p
 `muxrate` (CBR bits/s, default 12000000; must stay ~1 Mb/s above the source's peak), `udp_mcast`
 (SRT/AAC variant), `http_mcast` (HTTP/MP2 variant), `srt_port`, `control_port`
 (tsp control; +1 is used by the HTTP chain), `xmltv_id`. Optional:
-`nowplaying_file`, `nowplaying_url`, `audio_language` (default `eng`), `enabled`, `ts_id`,
+`nowplaying_file`, `nowplaying_url`, `logo` (image URL for the playlist's `tvg-logo`), `audio_language` (default `eng`), `enabled`, `ts_id`,
 `service_provider` (operator shown for this channel; default the global one),
 `teletext` (true/false), `teletext_file` (own T42 for this channel), `teletext_pid`
 (default video_pid+2), `teletext_language`, `teletext_guide_page` (100-899),

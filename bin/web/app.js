@@ -515,6 +515,8 @@ function channelCard(k, c) {
         hint: "AAC is copied untouched, so it has no level here: this sets MP2/AC-3 relative to it. Changing a level restarts the channel." }),
       field(c, "epg_url", "EPG source for this channel (XMLTV URL)", { optional: true, wide: true, placeholder: "empty = the global EPG (Settings)",
         hint: "Another XMLTV feed (plain or .gz), e.g. for a channel from a different provider, or lulzytuner's /guide.xml for a channel off a tuner. The EPG channel id below is looked up in it. Changing it restarts nothing." }),
+      field(c, "logo", "Logo URL (for the playlist)", { optional: true, placeholder: "https://…/logo.png",
+        hint: "An image players show next to the channel (tvg-logo in the playlist). Square or wide PNG works best. No restart." }),
       field(c, "xmltv_id", "EPG channel id (XMLTV)", { optional: true, hint: "The channel=\"…\" id in the XMLTV file." }),
       field(c, "teletext", "Teletext", { type: "select",
         options: [["", "as the global setting (" + ((draft.teletext || {}).enabled ? "on" : "off") + ")"], ["true", "on"], ["false", "off"]],

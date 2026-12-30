@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Channel logos in the playlist**: "Logo URL" on a channel's card (or `"logo"` in
+  channels.json) goes into the playlist as `tvg-logo`, which IPTV players show next to
+  the channel. No restart.
+
 ## 1.2.13
 
 - Web subtitles: an empty "Web subtitle delay" is now the channel's subtitle delay minus

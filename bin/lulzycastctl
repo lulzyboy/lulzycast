@@ -224,6 +224,9 @@ def validate(cfg):
                 _WARNED.add(tt["dvb_pid"])
                 print(f"warning: {ch}: no DVB subtitle track until python3-pil is installed (page "
                       f"{tt['subtitle_page']} still works)", file=sys.stderr)
+        logo = c.get("logo", "")
+        if logo and not (isinstance(logo, str) and re.match(r'^https?://[^\s"]+$', logo)):
+            raise ConfigError(f"{ch}: logo must be an http(s):// URL of an image (got {logo})")
         validate_subtitles(c, ch, {int(x["teletext_guide_page"]) for x in cfg["channels"].values()
                                    if str(x.get("teletext_guide_page", "")).isdigit()}, cfg["channels"])
         if tt["pages"]:
@@ -850,7 +853,8 @@ def render_playlist(cfg, only=None):
         if only is not None and ch not in only:
             continue
         name = c["service_name"].replace(",", " ")
-        lines.append(f'#EXTINF:-1 tvg-id="{c["xmltv_id"]}" tvg-chno="{c["service_id"]}" '
+        logo = f' tvg-logo="{c["logo"]}"' if c.get("logo") else ""
+        lines.append(f'#EXTINF:-1 tvg-id="{c["xmltv_id"]}" tvg-chno="{c["service_id"]}"{logo} '
                      f'group-title="{group}",{name}')
         lines.append(http_url(cfg, ch, c["http_mcast"]))
     return "\n".join(lines) + "\n"
@@ -905,6 +909,10 @@ def digest(obj):
 EPG_ONLY_KEYS = ("xmltv_id", "epg_url", "nowplaying_url", "nowplaying_file", "teletext_guide_page")
 
 
+# Channel keys only used in the playlist (written on every apply): no restart.
+PLAYLIST_ONLY_KEYS = ("logo",)
+
+
 # Channel keys lulzycast-web reads for every subtitle upload (teletext.py gets the delay
 # in the schedule file): no restart.
 SUBTITLE_LIVE_KEYS = ("subtitle_delay", "subtitle_key", "subtitles_from", "web_subtitles", "web_subtitle_delay")
@@ -915,7 +923,8 @@ LIVE_KEYS = ("service_name", "service_provider")
 
 
 def chan_digest(c):
-    return digest({k: v for k, v in c.items() if k not in EPG_ONLY_KEYS + LIVE_KEYS + GEO_KEYS + SUBTITLE_LIVE_KEYS})
+    return digest({k: v for k, v in c.items()
+                   if k not in EPG_ONLY_KEYS + LIVE_KEYS + GEO_KEYS + SUBTITLE_LIVE_KEYS + PLAYLIST_ONLY_KEYS})
 
 
 def live_values(c):
