@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Web subtitles: an empty "Web subtitle delay" is now the channel's subtitle delay minus
+  1.5 s (was a flat 1 s), which matches the TV timing on a MediaMTX HLS CDN.
+
 ## 1.2.12
 
 - **Subtitles on web players**: tick "Also for web players" on a channel and add

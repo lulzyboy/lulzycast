@@ -97,6 +97,7 @@ def check_password(pw, stored):
 MAX_SRT = 4 << 20
 SUBTITLE_DELAY = 1.0
 # public copies for web players (served by nginx at /subtitles/<id>.json, see lulzycastctl)
+WEB_SUBTITLE_LEAD = 1.5   # s: HLS clock vs this server's output, measured on a MediaMTX CDN
 WEB_SUBTITLES_DIR = os.environ.get("LULZYCAST_WEB_SUBTITLES", "/var/lib/lulzycast/web-subtitles")
 SRT_TIME = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})")
 
@@ -131,6 +132,15 @@ def write_schedule(path, name, t0, delay, cues):
     os.replace(tmp, path)
 
 
+def web_delay(c):
+    """Unset: the TV delay minus WEB_SUBTITLE_LEAD. The script times lines by the HLS
+    clock of the frame on screen, which is stamped where the stream enters the HLS
+    server, a little before this server sends the same frame out."""
+    if "web_subtitle_delay" in c:
+        return float(c["web_subtitle_delay"])
+    return max(0.0, float(c.get("subtitle_delay", SUBTITLE_DELAY)) - WEB_SUBTITLE_LEAD)
+
+
 def write_web_subtitles(ch, c, name, t0, cues, stop):
     """<WEB_SUBTITLES_DIR>/<id>.json for lulzycast-subtitles.js: the last few files'
     lines. Each item: "start" = the clock time its media position 0 shows on the web
@@ -141,7 +151,7 @@ def write_web_subtitles(ch, c, name, t0, cues, stop):
     os.makedirs(WEB_SUBTITLES_DIR, mode=0o755, exist_ok=True)
     path = os.path.join(WEB_SUBTITLES_DIR, f"{ch}.json")
     now = time.time()
-    delay = float(c.get("web_subtitle_delay", SUBTITLE_DELAY))
+    delay = web_delay(c)
     start = (now if stop else t0) + delay
     ident = hashlib.sha1(name.encode()).hexdigest()[:8] if not stop else ""
     try:

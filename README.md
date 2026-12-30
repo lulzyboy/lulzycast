@@ -537,8 +537,11 @@ browser's CC menu, however far behind live the viewer is.
    `LulzycastSubtitles.attach(video, hls, { channel: "music" })`. Other options:
    `show: false` (off until picked in the CC menu), `label`, `language`, `delay`.
    Changing channel on the same `<video>`: call `attach` again.
-3. Subtitles early on the web page: raise **"Web subtitle delay"** (default 1 s: how
-   long the picture takes from OBS to the HLS server). No restart.
+3. **"Web subtitle delay"**: empty, it's the channel's subtitle delay minus 1.5 s. The
+   HLS clock is stamped where the stream enters the HLS server, a bit before this
+   server sends the same picture out, so that matches the TV timing on a MediaMTX CDN.
+   Early on the web page: raise it; late: lower it. How far behind live a viewer is
+   doesn't matter (the lines follow the picture on screen). No restart.
 
 Needs `#EXT-X-PROGRAM-DATE-TIME` in the playlists (MediaMTX writes it) and the HLS
 server's clock right (NTP). Safari playing HLS itself (no hls.js): pass `null` for
