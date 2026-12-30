@@ -628,12 +628,21 @@ def main():
             clock = int(round((pes_time - start) * 90000)) + 90000  # start at 1 s; +3600 per PES
             if subs:
                 subs.load(now)
-                if dvb and (payload := dvb.due(subs, now)):
-                    buf += w.dvb_pes(clock + 18000, payload)
+                # every language's segments in one PES per tick ("20 00" segments... "FF"):
+                # each decoder takes its own page id. Separate PES with the same PTS get
+                # mangled by ffmpeg further down the chain.
+                parts = [dvb.due(subs, now)] if dvb else []
                 for ls, ldvb in extras:          # the translations, each on its own page
                     ls.load(now)
-                    if payload := ldvb.due(ls, now):
-                        buf += w.dvb_pes(clock + 18000, payload)
+                    parts.append(ldvb.due(ls, now))
+                segs = b"".join(x[2:-1] for x in parts if x)
+                if segs:
+                    if len(segs) < 65000:
+                        buf += w.dvb_pes(clock + 18000, b"\x20\x00" + segs + b"\xFF")
+                    else:                        # too big for one PES (rare): one each
+                        for x in parts:
+                            if x:
+                                buf += w.dvb_pes(clock + 18000, x)
                 # only between pages: rows after our header would belong to the subtitle page
                 at_boundary = not queue or (UNHAM[queue[0][0]] >> 3 == 0 and UNHAM[queue[0][1]] == 0)
                 if at_boundary and (pkts := subs.due()):
