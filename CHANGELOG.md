@@ -10,6 +10,8 @@
 - **Channel logos in the playlist**: "Logo URL" on a channel's card (or `"logo"` in
   channels.json) goes into the playlist as `tvg-logo`, which IPTV players show next to
   the channel. No restart.
+- Fixed: a channel could fail its first start at boot (systemd then retried it), because
+  the EPG generators of channels starting together shared temporary file names.
 
 ## 1.2.13
 

@@ -388,9 +388,10 @@ def write_pf(cfg: dict, ch_key: str, ch_cfg: dict, present, following, now_utc) 
     except OSError:
         pass
     os.makedirs(runtime_dir, exist_ok=True)
-    with open(path + ".tmp", "wb") as f:
+    tmp_path = f"{path}.tmp.{os.getpid()}"   # own name per process: units start at once
+    with open(tmp_path, "wb") as f:
         f.write(data)
-    os.replace(path + ".tmp", path)
+    os.replace(tmp_path, path)
 
 
 # --------------------------------------------------------------------------- teletext guide
@@ -686,9 +687,10 @@ def write_teletext_guide(cfg: dict, events_by_channel: dict, now_utc) -> None:
                 return
     except OSError:
         pass
-    with open(path + ".tmp", "wb") as f:
+    tmp_path = f"{path}.tmp.{os.getpid()}"   # own name per process: units start at once
+    with open(tmp_path, "wb") as f:
         f.write(data)
-    os.replace(path + ".tmp", path)
+    os.replace(tmp_path, path)
 
 
 def generate_all(cfg: dict):
