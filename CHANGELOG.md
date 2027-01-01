@@ -12,6 +12,9 @@
   the channel. No restart.
 - Fixed: a channel could fail its first start at boot (systemd then retried it), because
   the EPG generators of channels starting together shared temporary file names.
+- Fixed: streamlink sources with long HLS chunks (e.g. 6 s) kept flashing the fault screen
+  and restarting their input. They are now always read at playback speed, as "source_realtime"
+  already did when switched on.
 
 ## 1.2.13
 

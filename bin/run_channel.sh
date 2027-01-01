@@ -505,9 +505,11 @@ while true; do
           [[ "${SOURCE_REALTIME:-0}" == 1 ]] && SRC_ARGS=(-re "${SRC_ARGS[@]}") ;;
     streamlink)
       IN="pipe:0"
+      # HLS chunks arrive in bursts (e.g. 6 s of video, then nothing for 6 s): -re reads them
+      # at playback speed, or the fault screen and the stall watchdog cut in between chunks
+      SRC_ARGS=(-re)
       SL=(streamlink --stdout --loglevel warning --stream-segment-timeout 10 --stream-timeout 20
-          --retry-open 2 "$(sl_url "$SRC")" "$(sl_quality "$SRC")")
-      [[ "${SOURCE_REALTIME:-0}" == 1 ]] && SRC_ARGS=(-re) ;;
+          --retry-open 2 "$(sl_url "$SRC")" "$(sl_quality "$SRC")") ;;
     vod|file)
       [[ "$KIND" == file ]] && IN="${SRC#file:}"
       # shellcheck disable=SC2046
