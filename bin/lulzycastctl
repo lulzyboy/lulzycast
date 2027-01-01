@@ -259,6 +259,8 @@ def validate(cfg):
         unique("udp port", int(c["srt_port"]), ch)
         unique("tcp port", int(c["control_port"]), ch)
         unique("tcp port", int(c["control_port"]) + 1, ch)
+        if c.get("subtitles") and c.get("subtitles_cc"):
+            unique("tcp port", int(c["control_port"]) + 5, ch)   # UDP: the video copy for cc_subs.py
         unique("multicast group", mcast(c["udp_mcast"], f"{ch}.udp_mcast"), ch)
         if "http_mcast" in c:
             unique("multicast group", mcast(c["http_mcast"], f"{ch}.http_mcast"), ch)
@@ -329,7 +331,7 @@ except (ImportError, ValueError):
 
 
 def validate_subtitles(c, ch, guide_pages, chans=None):
-    for k in ("subtitles", "subtitle_dvb"):
+    for k in ("subtitles", "subtitle_dvb", "subtitles_cc"):
         if k in c and not isinstance(c[k], bool):
             raise ConfigError(f"{ch}: {k} must be true or false")
     if "subtitle_page" in c:
@@ -364,6 +366,10 @@ def validate_subtitles(c, ch, guide_pages, chans=None):
     if page in guide_pages:
         raise ConfigError(f"{ch}: subtitle page {page} is also a teletext guide page")
     key = str(c.get("subtitle_key", ""))
+    if c.get("subtitles_cc"):
+        if src:
+            raise ConfigError(f"{ch}: subtitles_cc (captions in the video) and subtitles_from can't be used together")
+        return   # cc_subs.py reads them from the source's video: no OBS script
     if src and not key:
         return   # gets its subtitles from the other channel: no OBS script of its own
     if not re.match(r"^[A-Za-z0-9_-]{16,128}$", key):
@@ -680,6 +686,7 @@ def channel_env(cfg, ch):
         "TT_ENABLED": 1 if tt["enabled"] else 0,
         "TT_PAGES": 1 if tt["pages"] else 0,
         "SUBTITLES": 1 if tt["subtitles"] else 0,
+        "SUBTITLES_CC": 1 if tt["subtitles"] and c.get("subtitles_cc") else 0,
         "SUBTITLE_PAGE": tt["subtitle_page"],
         "DVBSUB": 1 if tt["dvb"] else 0,
         "DVBSUB_PID": tt["dvb_pid"],

@@ -526,6 +526,8 @@ function channelCard(k, c) {
         hint: "This channel's today page (and 7-day schedule) on every channel that carries teletext." }),
       field(c, "subtitles", "Subtitles from OBS (teletext page, also a subtitle track)", { type: "bool", wide: true,
         hint: "Run the Lulzycast OBS subtitle script on the PC playing the files. Works with teletext off too. Changing it restarts the channel once." }),
+      c.subtitles ? field(c, "subtitles_cc", "Use the closed captions in the source's video instead of OBS (American streams)", { type: "bool", wide: true,
+        hint: "No OBS script or key needed. Changing it restarts the channel once." }) : null,
       field(c, "subtitles_from", "Subtitles from another channel", { type: "select",
         options: [["", "no: its own OBS script"]].concat(Object.keys(draft.channels).filter((x) => x !== k).map((x) => [x, x])),
         hint: "For a copy of a channel (e.g. its SD version): it shows the lines that channel's OBS script sends, so it needs no script or key of its own. Its own delay below is used if set. No restart." }),

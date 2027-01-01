@@ -292,6 +292,7 @@ class Subtitles:
         self.path, self.mag, self.page = path, mag, page
         self.mtime, self.t0, self.delay, self.cues = None, 0.0, 0.0, []
         self.file = ""
+        self.live = False      # captions from cc_subs.py: a new file for every line
         self.gate = None       # a translation: shown only while the original plays the same file
         self.shown = None      # index of the cue on screen, None = blank
         self.next_check = 0.0
@@ -299,7 +300,7 @@ class Subtitles:
     def load(self, now_mono):
         if now_mono < self.next_check:
             return
-        self.next_check = now_mono + 0.5
+        self.next_check = now_mono + (0.1 if self.live else 0.5)
         try:
             st = os.stat(self.path)
             if st.st_mtime != self.mtime:
@@ -307,10 +308,10 @@ class Subtitles:
                 with open(self.path, encoding="utf-8") as f:
                     d = json.load(f)
                 self.t0, self.delay = float(d.get("t0", 0)), float(d.get("delay", 0))
-                self.file = str(d.get("file", ""))
+                self.file, self.live = str(d.get("file", "")), bool(d.get("live"))
                 self.cues = sorted((float(s), float(e), str(t)) for s, e, t in d.get("cues", []))
                 self.mtime = st.st_mtime
-                if not self.gate:
+                if not self.gate and not self.live:
                     print(f"teletext: subtitles: {len(self.cues)} line(s)", file=sys.stderr, flush=True)
             if time.time() - st.st_mtime > SUB_STALE and self.cues:
                 if not self.gate:

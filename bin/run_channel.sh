@@ -524,7 +524,7 @@ while true; do
   # Optional teletext: teletext.py turns the T42 file into a small real-time TS
   # that ffmpeg reads as input 1, so the teletext PES get PTS in step with the
   # video and ffmpeg writes the teletext_descriptor into the PMT.
-  TT_INPUT=(); TT=0
+  TT_INPUT=(); TT=0; CC_OUT=()
   if [[ "$TT_ENABLED" == 1 ]]; then
     TT=1
     TT_FIFO="${RUNTIME_DIR}/${CH}_teletext.fifo"
@@ -537,6 +537,13 @@ while true; do
     [[ "${TT_PAGES:-1}" == 1 ]] && TT_SRC=("$TT_FILE" "${RUNTIME_DIR}/teletext_guide.t42")
     # live subtitle page: schedule written by lulzycast-web when the OBS script sends a file
     [[ "${SUBTITLES:-0}" == 1 ]] && TT_ARGS+=(--subtitles "${RUNTIME_DIR}/${CH}_subtitles.json" --subtitle-page "${SUBTITLE_PAGE:-888}")
+    # ... or by cc_subs.py, from the closed captions in the source's own video. It gets a
+    # copy of the video over UDP (never blocks ffmpeg), see CC_OUT below.
+    if [[ "${SUBTITLES:-0}" == 1 && "${SUBTITLES_CC:-0}" == 1 ]]; then
+      /usr/bin/python3 "$BIN_DIR/cc_subs.py" --udp "$((CONTROL_PORT + 5))" --output "${RUNTIME_DIR}/${CH}_subtitles.json" &
+      ITER_PIDS+=($!)
+      CC_OUT=(-map 0:v:0 -c:v copy -f mpegts "udp://127.0.0.1:$((CONTROL_PORT + 5))?pkt_size=1316")
+    fi
     # DVB subtitle track: drawn with Pillow; without it teletext.py has no second stream,
     # so ffmpeg must not map one
     if [[ "${SUBTITLES:-0}" == 1 && "${DVBSUB:-0}" == 1 ]]; then
@@ -581,6 +588,7 @@ while true; do
     build_out "$k" "$TT"
     OUTS+=("${OA[@]}" -output_ts_offset "$OFFSET" "udp://127.0.0.1:${OUT_PORT[$k]}?pkt_size=1316&buffer_size=4194304")
   done
+  OUTS+=("${CC_OUT[@]}")
   # ffmpeg 6.x leaves frame= out of -progress when the video is copied. This extra
   # output (one "0, dts, pts, ..." line per video packet, video only) feeds the stall
   # watchdog below instead; it works on every ffmpeg version.

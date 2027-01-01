@@ -231,7 +231,7 @@ address stops working.
 | `/etc/lulzycast/channels.json` | **The only file you edit.** All channels and settings |
 | `/etc/lulzycast/channels.json.example` | Reference config shipped with the package |
 | `/etc/lulzycast/teletext.t42` | Teletext page(s), 42-byte T42 packets; edit/replace any time, re-read within 2 s |
-| `/opt/lulzycast/bin/` | `lulzycastctl`, `run_channel.sh`, `run_srt.sh`, `run_udphttp.sh`, `epg_generator.py`, `fetcher.py`, `teletext.py`, `UdpServer` |
+| `/opt/lulzycast/bin/` | `lulzycastctl`, `run_channel.sh`, `run_srt.sh`, `run_udphttp.sh`, `epg_generator.py`, `fetcher.py`, `teletext.py`, `cc_subs.py`, `UdpServer` |
 | `/usr/local/bin/lulzycastctl` | symlink to the above |
 | `/etc/systemd/system/lulzycast-*.service`, `lulzycast.target` | units (`lulzycast-ts@<ch>`, `lulzycast-srt@<ch>`, `lulzycast-mux@<name>`, `lulzycast-muxd`, `lulzycast-srt-shared`, `lulzycast-epg`, `lulzycast-fetch`, `lulzycast-udphttp`) |
 | `/etc/sysctl.d/90-lulzycast-udp.conf` | larger UDP receive buffers |
@@ -284,7 +284,7 @@ the older key `rtsp_source` is still accepted), `service_id`, `service_name`, `p
 `service_provider` (operator shown for this channel; default the global one),
 `teletext` (true/false), `teletext_file` (own T42 for this channel), `teletext_pid`
 (default video_pid+2), `teletext_language`, `teletext_guide_page` (100-899),
-`subtitles`, `subtitle_page`, `subtitle_delay`, `subtitle_key`, `subtitles_from`, `subtitle_languages` (list of two-letter codes), `web_subtitles`, `web_subtitle_delay`, `subtitle_dvb`,
+`subtitles`, `subtitles_cc`, `subtitle_page`, `subtitle_delay`, `subtitle_key`, `subtitles_from`, `subtitle_languages` (list of two-letter codes), `web_subtitles`, `web_subtitle_delay`, `subtitle_dvb`,
 `subtitle_dvb_pid` (default video_pid+6) (see "Subtitles from OBS"),
 `srt_latency_ms`, `srt_passphrase`, `http_audio_bitrate`, `http_audio_codec`,
 `http_muxrate`, `audio_tracks` (list of `mp2`, `ac3`, `aac` in PMT order; overrides the
@@ -529,6 +529,21 @@ translation tool or service on the PC with the videos, after the .srt is made).
 Teletext stays the original language (page 888): its character sets can't show most
 other languages properly. A channel with "Subtitles from another channel" (an SD copy)
 gets the translations it also lists on its own card.
+
+### Closed captions in the source (American streams)
+
+Many American streams carry captions inside the video itself (CEA-608). Lulzycast can turn
+them into the same two subtitle tracks as above: on the channel's card tick "Subtitles from
+OBS", then **"Use the closed captions in the source's video instead of OBS"**
+(`"subtitles": true, "subtitles_cc": true`). No OBS script or key is needed.
+
+* H.264, HEVC and MPEG-2 sources; the first caption channel (CC1).
+* Live (roll-up) captions show two lines at a time, about a second after the source's own.
+  Live captions trail the voice anyway: somebody is typing them.
+* No text from the source (music, a countdown) means no subtitles; the track stays there.
+* To see whether a recording has captions: `cc_subs.py --file recording.ts` prints them.
+* It uses UDP port `control_port` + 5 on 127.0.0.1.
+* Not for web players, and not together with "Subtitles from another channel".
 
 ### Subtitles on a web player (HLS)
 

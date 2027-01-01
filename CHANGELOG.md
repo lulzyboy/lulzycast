@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Closed captions as subtitles**: "Use the closed captions in the source's video instead of
+  OBS" on a channel turns an American source's captions (CEA-608) into the DVB subtitle
+  track and the teletext subtitle page.
 - **Translated subtitles**: "Translated subtitle languages" on a channel (e.g. `de, pl,
   pt`); the OBS script sends `Song.de.srt` etc. with the original, and each goes out as
   another language of the DVB subtitle track and in the web players' CC menu.
