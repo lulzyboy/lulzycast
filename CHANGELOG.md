@@ -15,6 +15,9 @@
 - Fixed: streamlink sources with long HLS chunks (e.g. 6 s) kept flashing the fault screen
   and restarting their input. They are now always read at playback speed, as "source_realtime"
   already did when switched on.
+- Fixed: with ffmpeg 6 every channel restarted its input every 20 s ("no video from the
+  source"): that version no longer reports a frame count for copied video, which the stall
+  watchdog relied on.
 
 ## 1.2.13
 

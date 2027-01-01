@@ -581,7 +581,11 @@ while true; do
     build_out "$k" "$TT"
     OUTS+=("${OA[@]}" -output_ts_offset "$OFFSET" "udp://127.0.0.1:${OUT_PORT[$k]}?pkt_size=1316&buffer_size=4194304")
   done
-  FF=(ffmpeg -nostdin -hide_banner -loglevel warning
+  # ffmpeg 6.x leaves frame= out of -progress when the video is copied. This extra
+  # output (one "0, dts, pts, ..." line per video packet, video only) feeds the stall
+  # watchdog below instead; it works on every ffmpeg version.
+  OUTS+=(-map 0:v:0 -c:v copy -f framecrc -flush_packets 1 "file:$PROG_FIFO")
+  FF=(ffmpeg -nostdin -y -hide_banner -loglevel warning
     -progress "file:$PROG_FIFO" -stats_period 1
     -fflags +discardcorrupt+genpts -thread_queue_size 4096
     "${SRC_ARGS[@]}" -i "$IN" "${TT_INPUT[@]}" "${OUTS[@]}")
@@ -599,7 +603,7 @@ while true; do
   ( last=-1; t=$SECONDS; grace=20
     while true; do
       if read -r -t 2 line; then
-        if [[ "$line" == frame=* ]]; then
+        if [[ "$line" == frame=* || "$line" == "0,"* ]]; then
           f="${line#frame=}"
           if [[ "$f" != "$last" ]]; then last="$f"; t=$SECONDS; grace=5; fi
         fi
